@@ -1,18 +1,10 @@
-//! Rain nowcast: "future radar" for the next hour.
+//! Rain nowcast building blocks shared with [`crate::sprog`].
 //!
-//! 1. Both scans are put on a 2 km Cartesian grid around the radar.
-//! 2. Motion comes from block matching: each 32 km block of the newer scan is
-//!    matched to the best-fitting offset of the older scan (sum of absolute
-//!    differences, sub-cell parabolic refinement). Blocks without much rain are
-//!    skipped, gaps are filled by inverse-distance weighting, and the field is
-//!    median- then mean-filtered.
-//! 3. Each future frame is built in the radar's own polar layout by semi-
-//!    Lagrangian backtracking: every gate looks upwind along the motion field
-//!    and copies whatever the latest scan had there. Reusing the polar layout
-//!    means the renderer, inspector and legend work on forecasts unchanged.
-//!
-//! It is extrapolation (storms keep their current motion and strength), which
-//! is what nowcasts in other radar apps do too; the app labels it as such.
+//! The app's "future radar" comes from [`crate::sprog::forecast`] (dense
+//! multi-scan motion, scale-dependent decay, probabilities). This module
+//! keeps the simple two-scan interface the phone app uses for widgets and
+//! background checks: [`to_grid`], [`estimate_motion`] (now the same dense
+//! motion solver), [`advect`] and [`point_series`].
 
 use crate::geo;
 
@@ -133,10 +125,11 @@ pub fn point_series(cur: &Grid, m: &Motion, x: f64, y: f64, taus: &[f64]) -> Vec
         .collect()
 }
 
-/// Motion vectors (km/s east and north) on a coarse grid of block centres.
+/// Motion vectors (km/s east and north) on a square grid of `nb` x `nb`
+/// points centred on the radar.
 pub struct Motion {
     pub nb: usize,
-    /// Distance between block centres, km.
+    /// Distance between points, km.
     pub spacing: f64,
     pub half: f64,
     pub u: Vec<f32>,
@@ -172,7 +165,7 @@ impl Motion {
         (lerp(&self.u), lerp(&self.v))
     }
 
-    /// Mean vector over the blocks that had rain to track.
+    /// Mean vector over the whole field.
     pub fn mean(&self) -> (f64, f64) {
         let n = self.u.len() as f64;
         (self.u.iter().map(|&x| x as f64).sum::<f64>() / n, self.v.iter().map(|&x| x as f64).sum::<f64>() / n)
@@ -180,141 +173,17 @@ impl Motion {
 }
 
 /// Estimate motion from `prev` to `cur` (same grid), `dt` seconds apart.
+/// Dense (one vector per grid cell), from [`crate::sprog::dense_flow`].
 pub fn estimate_motion(prev: &Grid, cur: &Grid, dt: f64) -> Motion {
-    let n = cur.n;
-    let cell = cur.cell;
-    let block = 16usize;
-    let step = 8usize;
-    // Allow up to ~160 km/h of storm motion.
-    let reach = ((160.0 / 3600.0 * dt) / cell).ceil().clamp(2.0, 14.0) as i64;
-    let margin = reach as usize;
-    if n < block + 2 * margin + 2 || dt <= 0.0 {
+    use crate::sprog::{dense_flow, Field, FlowParams};
+    let rainy = cur.data.iter().filter(|&&z| z >= 20.0).count();
+    if dt <= 0.0 || (rainy as f64) * cur.cell * cur.cell < 400.0 || prev.n != cur.n {
         return Motion::zero(cur.half);
     }
-    let nb = (n - block) / step + 1;
-    let mut u = vec![f32::NAN; nb * nb];
-    let mut v = vec![f32::NAN; nb * nb];
-    let mut valid = 0;
-    let at = |g: &Grid, i: i64, j: i64| -> f32 {
-        if i < 0 || j < 0 || i >= n as i64 || j >= n as i64 { 0.0 } else { g.data[j as usize * n + i as usize] }
-    };
-    for bj in 0..nb {
-        for bi in 0..nb {
-            let (x0, y0) = ((bi * step) as i64, (bj * step) as i64);
-            let rainy = (0..block as i64)
-                .flat_map(|dy| (0..block as i64).map(move |dx| (dx, dy)))
-                .filter(|&(dx, dy)| at(cur, x0 + dx, y0 + dy) >= 20.0)
-                .count();
-            if rainy < block * block / 8 {
-                continue;
-            }
-            let sad = |ox: i64, oy: i64| -> f64 {
-                let mut s = 0.0f64;
-                for dy in 0..block as i64 {
-                    for dx in 0..block as i64 {
-                        s += (at(cur, x0 + dx, y0 + dy) - at(prev, x0 + dx - ox, y0 + dy - oy)).abs() as f64;
-                    }
-                }
-                s
-            };
-            let w = (2 * reach + 1) as usize;
-            let mut table = vec![0f64; w * w];
-            let (mut best, mut bx, mut by) = (f64::INFINITY, 0i64, 0i64);
-            for oy in -reach..=reach {
-                for ox in -reach..=reach {
-                    let s = sad(ox, oy);
-                    table[(oy + reach) as usize * w + (ox + reach) as usize] = s;
-                    // Prefer smaller displacements on ties.
-                    if s < best - 1e-9 || (s - best).abs() < 1e-9 && ox * ox + oy * oy < bx * bx + by * by {
-                        best = s;
-                        bx = ox;
-                        by = oy;
-                    }
-                }
-            }
-            // Sub-cell refinement with a parabola through the neighbours.
-            let t = |ox: i64, oy: i64| table[(oy + reach) as usize * w + (ox + reach) as usize];
-            let refine = |m: f64, l: f64, r: f64| {
-                let d = l - 2.0 * m + r;
-                if d > 1e-9 { (0.5 * (l - r) / d).clamp(-0.5, 0.5) } else { 0.0 }
-            };
-            let fx = if bx.abs() < reach { refine(best, t(bx - 1, by), t(bx + 1, by)) } else { 0.0 };
-            let fy = if by.abs() < reach { refine(best, t(bx, by - 1), t(bx, by + 1)) } else { 0.0 };
-            let k = bj * nb + bi;
-            u[k] = (((bx as f64 + fx) * cell) / dt) as f32;
-            v[k] = (((by as f64 + fy) * cell) / dt) as f32;
-            valid += 1;
-        }
-    }
-    let spacing = step as f64 * cell;
-    // Block centres sit half a block in from each block's corner.
-    let offset = (block as f64 / 2.0) * cell - spacing / 2.0;
-    let mut m = Motion { nb, spacing, half: cur.half - offset, u, v, valid };
-    if valid == 0 {
-        return Motion::zero(cur.half);
-    }
-    fill_and_smooth(&mut m);
-    m
-}
-
-fn fill_and_smooth(m: &mut Motion) {
-    let nb = m.nb;
-    let known: Vec<(usize, usize, f32, f32)> = (0..nb * nb)
-        .filter(|&k| m.u[k].is_finite())
-        .map(|k| (k % nb, k / nb, m.u[k], m.v[k]))
-        .collect();
-    // Median filter the known vectors against their known neighbours to drop outliers.
-    let mut clean = known.clone();
-    for c in clean.iter_mut() {
-        let mut us = vec![];
-        let mut vs = vec![];
-        for &(i, j, u, v) in &known {
-            if (i as i64 - c.0 as i64).abs() <= 1 && (j as i64 - c.1 as i64).abs() <= 1 {
-                us.push(u);
-                vs.push(v);
-            }
-        }
-        us.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        vs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        c.2 = us[us.len() / 2];
-        c.3 = vs[vs.len() / 2];
-    }
-    // Inverse-distance fill everywhere.
-    for j in 0..nb {
-        for i in 0..nb {
-            let (mut su, mut sv, mut sw) = (0f64, 0f64, 0f64);
-            for &(ki, kj, u, v) in &clean {
-                let d2 = ((ki as f64 - i as f64).powi(2) + (kj as f64 - j as f64).powi(2)).max(0.25);
-                let w = 1.0 / d2;
-                su += u as f64 * w;
-                sv += v as f64 * w;
-                sw += w;
-            }
-            m.u[j * nb + i] = (su / sw) as f32;
-            m.v[j * nb + i] = (sv / sw) as f32;
-        }
-    }
-    // Two passes of a 3x3 mean.
-    for _ in 0..2 {
-        let (u0, v0) = (m.u.clone(), m.v.clone());
-        for j in 0..nb {
-            for i in 0..nb {
-                let (mut su, mut sv, mut c) = (0f32, 0f32, 0f32);
-                for dj in -1i64..=1 {
-                    for di in -1i64..=1 {
-                        let (a, b) = (i as i64 + di, j as i64 + dj);
-                        if a >= 0 && b >= 0 && (a as usize) < nb && (b as usize) < nb {
-                            su += u0[b as usize * nb + a as usize];
-                            sv += v0[b as usize * nb + a as usize];
-                            c += 1.0;
-                        }
-                    }
-                }
-                m.u[j * nb + i] = su / c;
-                m.v[j * nb + i] = sv / c;
-            }
-        }
-    }
+    let field = |g: &Grid| Field { n: g.n, cell: g.cell, half: g.half, data: g.data.clone() };
+    let (u, v) = dense_flow(&field(cur), &[&field(prev)], &[dt / 60.0], FlowParams::default());
+    let k = (cur.cell / 60.0) as f32;
+    Motion { nb: cur.n, spacing: cur.cell, half: cur.half, u: u.iter().map(|x| x * k).collect(), v: v.iter().map(|x| x * k).collect(), valid: rainy }
 }
 
 /// Future sweep `tau` seconds ahead, in the same polar layout as `cur`.

@@ -7,7 +7,8 @@ import { BUILTIN, DOMAINS, HC_CLASSES, parsePal, paletteTexture, cssGradient, co
 import { RadarLayer } from './radar-layer.js';
 import { buildStyle, ANCHOR_RADAR } from './style.js';
 import { Overlays, WARNING_TYPES, MRMS_LAYERS, MRMS_LEGEND, MOSAIC_LEGEND, GAUGE_COLORS, TRACKS, TRACK_WINDOWS, FAA_CHARTS, esc, mesoRank, hasTvs } from './overlays.js';
-import { searchPlaces, summarize, intensityWord, placeNear } from './places.js';
+import { searchPlaces, summarize, intensityWord, placeNear, metarPrecip } from './places.js';
+import { VolumeLayer } from './volume-layer.js';
 import { loadForecast, charts, days, alertChips, summaryLine, emoji, tempOf } from './forecast.js';
 import { WindField, WindAnimation, WIND_STOPS } from './wind.js';
 import { planDrive, routeGeoJSON, describe as describeStop, driveChart, LEVEL_COLOR } from './route.js';
@@ -15,8 +16,8 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.9.2';
-const FORECAST_LEADS = [10, 20, 30, 40, 50, 60].map((m) => m * 60);
+const VERSION = '1.10.0';
+const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
 // Everyday mode shows these products with plain names.
@@ -266,7 +267,7 @@ class App {
     const mode = this.state.overlays.mosaic;
     const all = this.state.source === 'all';
     const show = !all && (mode !== 'auto' || z >= this.siteZoomThreshold);
-    for (const p of this.panels) p.layer?.setVisible(show);
+    for (const p of this.panels) p.layer?.setVisible(show && this.v3d?.panel !== p);
     this.mosaicView = all || mode === 'on' || (mode === 'auto' && z < this.siteZoomThreshold);
     document.body.classList.toggle('src-all', all);
     this.updateStatus();
@@ -968,8 +969,8 @@ class App {
       if (this.state.source === 'all' && !ref) line = 'Switch to Station for details here';
       else if (ref) {
         const r = sampleSweep(this.activePanel.sweep, ref.pol.az, ref.pol.slant);
-        const word = r.flag === 0 && r.value >= 20 ? intensityWord(r.value) : null;
-        line = word ? `${word} rain or snow here${when}` : `No rain here${when ? when : ' right now'}`;
+        const word = r.flag === 0 && r.value >= 10 ? intensityWord(r.value) || 'Light' : null;
+        line = word ? `${word} rain or snow here${when}` : `No rain or snow here${when ? when : ' right now'}`;
       } else if (tot) line = `Rain so far: ${tot.text}`;
       else line = this.site ? 'Too far from the radar to see' : 'Pick a radar to see rain here';
       main = `<div class="ins-main">${esc(line)}</div>`;
@@ -1052,31 +1053,57 @@ class App {
 
   // ======================================================== nowcast
 
-  /** Extrapolate the latest lowest-tilt reflectivity an hour ahead (Rust, in a worker). */
+  /**
+   * Nowcast the latest lowest-tilt reflectivity two hours ahead (Rust, in a
+   * worker): dense motion from the last ~15 minutes of scans, small showers
+   * fading faster than big rain areas, and rain chances per spot.
+   */
   async updateNowcast() {
     if (!this.state.forecast || this.historyEnd || !this.site) { if (this.forecast) { this.forecast = null; this.rebuildTimeline(); } return; }
     const s = this.seriesFor('N0B');
     if (!s.keys.length) await s.refresh(this.state.frames);
-    const fr = s.frames(8);
+    const fr = s.frames(16);
     if (fr.length < 2) return;
     const last = fr[fr.length - 1];
     if (this.forecast?.base === last.key || this.nowcastBusy === last.key) return;
     this.nowcastBusy = last.key;
     try {
-      const newer = await this.store.get(last.key);
-      let olderKey = fr[fr.length - 2].key;
-      for (let i = fr.length - 2; i >= 0; i--) if (last.time - fr[i].time >= 240) { olderKey = fr[i].key; break; }
-      const older = await this.store.get(olderKey);
+      // The newest scan and up to three more about 5, 10 and 15 minutes
+      // older: the longer baseline pins storm motion down.
+      const picked = [last];
+      for (const age of [300, 600, 900]) {
+        let best = null;
+        for (const f of fr) {
+          const d = Math.abs(last.time - f.time - age);
+          if (d > 150 || picked.some((q) => Math.abs(q.time - f.time) < 180)) continue;
+          if (!best || d < Math.abs(last.time - best.time - age)) best = f;
+        }
+        if (best) picked.push(best);
+      }
+      if (picked.length < 2) {
+        // Slow clear-air scans: use the one before, if it isn't too old.
+        const prev = fr[fr.length - 2];
+        if (last.time - prev.time <= 1500) picked.push(prev);
+      }
+      if (picked.length < 2) return;
+      picked.sort((x, y) => x.time - y.time);
+      const sweeps = await Promise.all(picked.map((f) => this.store.get(f.key)));
+      const newer = sweeps[sweeps.length - 1];
       const mm = this.overlays.meanMotion();
       const fallback = mm ? [mm.u / 1000, mm.v / 1000] : [0, 0];
-      const out = await this.store.nowcast(older, newer, FORECAST_LEADS, fallback);
+      const out = await this.store.nowcast(sweeps, FORECAST_LEADS, fallback);
+      const L = out.summary.layout;
+      const P = out.summary.prob;
       this.forecast = {
         base: last.key,
         summary: out.summary,
         frames: out.frames.map((codes, i) => {
           const lead = FORECAST_LEADS[i];
           const key = `${last.key}#+${lead / 60}`;
-          const sweep = { key, time: last.time + lead, codes, lut: newer.lut, flags: newer.flags, meta: { ...newer.meta, scan_time: newer.meta.scan_time + lead, forecast: lead } };
+          const meta = { ...newer.meta, rows: L.rows, gates: L.gates, gate_km: L.gate_km, first_gate_km: L.first_gate_km, az0: L.az0, delta: L.delta,
+            radials: L.rows, scan_time: newer.meta.scan_time + lead, forecast: lead };
+          const prob = { n: P.n, cell: P.cell, half: P.half, thresholds: P.thresholds, data: out.probs[i] };
+          const sweep = { key, time: last.time + lead, codes, lut: newer.lut, flags: newer.flags, meta, prob };
           return { key, time: last.time + lead, lead, sweep };
         }),
       };
@@ -1088,6 +1115,44 @@ class App {
     } finally {
       this.nowcastBusy = null;
     }
+  }
+
+  /**
+   * The nearest weather station (METAR) reporting precipitation within 25 km
+   * of a point, else the nearest station, from a cached download of the
+   * whole-degree box around it. Returns null until loaded (then re-renders).
+   */
+  stationNear(lat, lon) {
+    const box = [Math.floor(lon) - 1, Math.floor(lat) - 1, Math.floor(lon) + 2, Math.floor(lat) + 2];
+    const key = box.join(',');
+    const c = this.obsCache;
+    if (!c || c.key !== key || Date.now() - c.at > 10 * 60e3) {
+      const entry = { key, at: Date.now(), feats: null };
+      this.obsCache = entry;
+      this.overlays.metarsInBox(box).then((f) => { entry.feats = f; if (this.obsCache === entry) this.renderFocus(); }, () => { entry.feats = []; });
+      return c?.key === key ? this.pickStation(c.feats, lat, lon) : null;
+    }
+    return this.pickStation(c.feats, lat, lon);
+  }
+
+  pickStation(feats, lat, lon) {
+    if (!feats) return null;
+    const now = Date.now();
+    let wet = null;
+    let any = null;
+    for (const f of feats) {
+      const p = f.properties || {};
+      const g = f.geometry;
+      const [x, y] = (g?.type === 'MultiPoint' ? g.coordinates[0] : g?.coordinates) || [];
+      if (x == null) continue;
+      const km = Math.hypot((x - lon) * 111.32 * Math.cos((lat * Math.PI) / 180), (y - lat) * 110.57);
+      const age = (now - p.observation_time) / 60e3;
+      if (!(km <= 40 && age <= 75)) continue;
+      const st = { id: p.station_id, km, age_min: age, temp_c: p.temp_c, precip: metarPrecip(p.wx_string) };
+      if (!any || km < any.km) any = st;
+      if (st.precip && km <= 25 && (!wet || km < wet.km)) wet = st;
+    }
+    return wet || any;
   }
 
   // ======================================================== places & the "here" card
@@ -1113,22 +1178,30 @@ class App {
     }
     const nowP = this.latestSweep('N0B');
     const hcP = this.latestSweep('N0H');
-    const [now, hc] = await Promise.all([nowP ? nowP.catch(() => null) : null, hcP ? hcP.catch(() => null) : null]);
-    if (this.site && !hcP) this.seriesFor('N0H').refresh(2).then(() => { const k = this.seriesFor('N0H').frames(1)[0]; if (k) this.store.get(k.key).then(() => this.renderFocus(), () => {}); });
+    // Hybrid scan: the beam the NWS uses for rainfall, which climbs over hills
+    // that block the lowest one.
+    const dhrP = this.latestSweep('DHR');
+    const [now, hc, dhr] = await Promise.all([nowP, hcP, dhrP].map((q) => (q ? q.catch(() => null) : null)));
+    for (const [code, q] of [['N0H', hcP], ['DHR', dhrP]]) {
+      if (this.site && !q) this.seriesFor(code).refresh(2).then(() => { const k = this.seriesFor(code).frames(1)[0]; if (k) this.store.get(k.key).then(() => this.renderFocus(), () => {}); });
+    }
+    const obs = this.historyEnd ? null : this.stationNear(f.lat, f.lon);
     const warnings = (this.warnings || []).filter((w) => pointInGeom([f.lon, f.lat], w.geometry));
     const ctx = {
-      core: this.core, now, hc, utc: this.state.utc, siteId: this.site?.id || 'the radar',
+      core: this.core, now, dhr, hc, obs, utc: this.state.utc, siteId: this.site?.id || 'the radar',
       forecast: this.forecast && this.state.forecast ? this.forecast.frames.map((x) => ({ lead: x.lead, sweep: x.sweep })) : [],
       warnings, arrivals: this.overlays.arrivals(f.lon, f.lat),
     };
-    const sum = now ? summarize(f.lat, f.lon, ctx) : { level: warnings.length ? 'danger' : 'far', headline: warnings.length ? warnings[0].properties.event : (this.site ? 'Loading radar…' : 'Pick a radar to see rain here'), lines: [], bars: [] };
+    const sum = now || dhr || obs?.precip ? summarize(f.lat, f.lon, ctx) : { level: warnings.length ? 'danger' : 'far', headline: warnings.length ? warnings[0].properties.event : (this.site ? 'Loading radar…' : 'Pick a radar to see rain here'), lines: [], bars: [] };
     this.focusLines = sum.lines;
     const saved = this.state.places.some((p) => Math.abs(p.lat - f.lat) < 1e-4 && Math.abs(p.lon - f.lon) < 1e-4);
     const pal = this.palette('REF');
     const bars = sum.bars.map((b) => {
-      const c = b.v >= 15 ? rgbCss(colorAt(pal, b.v)) : 'var(--line-strong)';
-      const h = b.v >= 15 ? Math.min(100, 25 + (b.v - 15) * 1.6) : 8;
-      return `<span class="bar ${b.fc ? 'fc' : ''}" title="${b.v >= 20 ? intensityWord(b.v) : 'Dry'}"><i style="height:${h}%;background:${c}"></i><small>${b.label}</small></span>`;
+      const c = b.v >= 10 ? rgbCss(colorAt(pal, b.v)) : 'var(--line-strong)';
+      const h = b.v >= 10 ? Math.min(100, 22 + (b.v - 10) * 1.5) : 8;
+      const word = b.v >= 10 ? intensityWord(b.v) || 'Very light' : 'Dry';
+      const title = b.fc && b.p != null ? `${word} (${b.p}% chance of rain or snow)` : word;
+      return `<span class="bar ${b.fc ? 'fc' : ''}" title="${title}"><i style="height:${h}%;background:${c}"></i><small>${b.label}</small></span>`;
     }).join('');
     card.hidden = false;
     const small = this.state.cardSize ? this.state.cardSize === 'small' : innerHeight < 620 && !['danger', 'warn'].includes(sum.level);
@@ -1138,13 +1211,13 @@ class App {
       card.innerHTML = `<button class="now-mini" data-act="toggle-card" aria-label="Show details for ${esc(f.name)}">${f.me ? ICON.locate : ICON.pin}<span class="nm"><b>${esc(f.name)}</b><span>${esc(sum.headline)}</span></span>${ICON.up}</button>`;
       return;
     }
-    const allDry = sum.bars.every((b) => !(b.v >= 15));
+    const allDry = sum.bars.every((b) => !(b.v >= 10) && !(b.p >= 25));
     card.innerHTML = `<div class="now-head"><button class="now-name" data-act="toggle-card" aria-label="Make this card smaller">${f.me ? ICON.locate : ICON.pin}<b>${esc(f.name)}</b>${ICON.down}</button>
         ${f.me ? '' : `<button class="icon-btn tiny" data-act="save-place" aria-label="${saved ? 'Remove from my places' : 'Save to my places'}" title="${saved ? 'Saved' : 'Save place'}">${saved ? ICON.starOn : ICON.star}</button>`}
         <button class="icon-btn tiny" data-act="clear-focus" aria-label="Close">${ICON.x}</button></div>
       <p class="now-headline">${esc(sum.headline)}</p>
       <p class="now-fc" id="now-fc">${this.fcLine && this.fcLine.key === `${f.lat},${f.lon}` ? esc(this.fcLine.text) : ''}</p>
-      ${bars && !allDry ? `<div class="bars" aria-label="Rain over the next hour">${bars}</div>` : ''}
+      ${bars && !allDry ? `<div class="bars" aria-label="Rain over the next two hours">${bars}</div>` : ''}
       ${sum.lines.map((l, i) => `<button class="now-line ${l.cls}" data-line="${i}">${esc(l.text)}</button>`).join('')}
       <div class="now-btns"><button class="btn small" data-act="forecast">${ICON.chart}<span>Forecast &amp; charts</span></button>
         ${f.me ? '' : `<button class="btn small" data-act="drive">${ICON.car}<span>Drive here</span></button>`}</div>`;
@@ -1418,7 +1491,7 @@ class App {
       <div class="field"><span>Leave</span><div class="seg" id="drv-leave">${[[0, 'Now'], [1, 'In 1 h'], [2, 'In 2 h'], [4, 'In 4 h'], [8, 'In 8 h']].map(([h, l]) => `<button type="button" role="radio" aria-checked="${h === 0}" data-v="${h}">${l}</button>`).join('')}</div></div>
       <div class="chips"><button type="button" class="btn primary" id="drv-go">${ICON.car}<span>Check my drive</span></button></div>
       <div id="drv-out"></div>
-      <p class="note">Routes from OpenStreetMap (OSRM). Forecasts from the National Weather Service for when you'll reach each point; radar for the next hour. Always check conditions before you go.</p>`, null, 'drive');
+      <p class="note">Routes from OpenStreetMap (OSRM). Forecasts from the National Weather Service for when you'll reach each point; radar for the next two hours. Always check conditions before you go.</p>`, null, 'drive');
     const picker = (inputId, resId, key) => {
       const input = $(inputId, body);
       let timer, results = [];
@@ -1480,10 +1553,10 @@ class App {
     }
   }
 
-  /** Radar reflectivity at a point for a time within the next hour (nowcast), else null. */
+  /** Radar reflectivity at a point for a time within the next two hours (nowcast), else null. */
   radarAtTime(lat, lon, eta) {
     const ahead = eta - Date.now() / 1000;
-    if (ahead > 3600 || !this.site) return null;
+    if (ahead > 7200 || !this.site) return null;
     if (ahead < 300) {
       // Right now: the latest real lowest-tilt reflectivity on screen, if any.
       const s = this.panels.map((p) => p.sweep).find((sw) => sw && sw.meta.code === 153 && !sw.meta.forecast);
@@ -1554,9 +1627,7 @@ class App {
       for (const t of targets) {
         const sum = summarize(t.lat, t.lon, { core: this.core, now, hc: null, utc: this.state.utc, siteId: this.site.id, warnings: [], arrivals: [],
           forecast: this.forecast.frames.map((x) => ({ lead: x.lead, sweep: x.sweep })) });
-        if (sum.level !== 'soon') continue;
-        const first = sum.bars.slice(1).find((b) => b.v >= 20);
-        if (!first || first.t - Date.now() / 1000 > 35 * 60) continue;
+        if (sum.level !== 'soon' || !sum.soon || sum.soon.t - Date.now() / 1000 > 35 * 60) continue;
         this.notify(`rain|${t.name}|${Math.floor(Date.now() / 3 / 3600e3)}`, `Rain coming to ${t.name}`, sum.headline);
       }
     }, () => {});
@@ -1597,13 +1668,13 @@ class App {
     const row = (icon, title, text) => `<div class="help-row"><span class="help-i">${icon}</span><div><b>${title}</b><p>${text}</p></div></div>`;
     this.openSheet('How to use Watergaw', `
       ${row('🌧️', 'The colors', 'Green is light rain or snow, yellow moderate, red heavy, pink very heavy, and white usually means hail. The color bar at the bottom is your guide.')}
-      ${row('▶️', 'Play the loop', 'Press play to watch the last hour of rain move, then the next hour (shown in purple and labeled “Forecast”). Drag the slider to stop on any moment.')}
-      ${row('📍', 'What’s coming to you', 'Tap “My location” or search a place. The card tells you in plain words if rain is on the way, with the next hour and a forecast. Tap the card’s name to make it smaller.')}
+      ${row('▶️', 'Play the loop', 'Press play to watch the last hour of rain move, then the next two hours (shown in purple and labeled “Forecast”). Drag the slider to stop on any moment.')}
+      ${row('📍', 'What’s coming to you', 'Tap “My location” or search a place. The card tells you in plain words if rain or snow is on the way, with the next two hours and a forecast. Tap the card’s name to make it smaller.')}
       ${row('👆', 'Tap anywhere', 'Tap the map to see what’s falling there, get its forecast, save it, or plan a drive to it.')}
       ${row('⭐', 'Your places and alerts', 'Save places like home, school or family. Turn on “Alerts for my places” in Settings to hear about warnings and rain on the way.')}
       ${row('🚗', 'Plan a drive', 'RouteCast shows the weather you’ll meet along the way, timed to when you’ll get there. Find it in search or on any place card.')}
       ${row('🗺️', 'Layers', 'The stacked-squares button adds lightning, storm paths, hurricanes, wind, earthquakes, wildfires, river levels and more.')}
-      ${row('🛰️', 'All radars or one station', '“All radars” blends every radar in the country into one map. “Station” shows one radar up close in full detail, which also powers the forecast and the next hour.')}
+      ${row('🛰️', 'All radars or one station', '“All radars” blends every radar in the country into one map. “Station” shows one radar up close in full detail, which also powers the forecast and the next two hours.')}
       ${row('⚠️', 'Warnings', 'Colored outlines are official National Weather Service warnings. The triangle button lists them. Always follow local officials in an emergency.')}
       ${row('🔧', 'Weather fans', 'Switch to Pro mode in Settings for velocity, dual-pol, cross-sections, several panels at once and much more.')}`, null, 'help');
   }
@@ -1655,7 +1726,7 @@ class App {
       if (!this.state.tipShown) {
         this.state.tipShown = true;
         this.save();
-        setTimeout(() => this.toast('Tip: press ▶ to watch the last hour of rain, and the next hour.'), 2500);
+        setTimeout(() => this.toast('Tip: press ▶ to watch the last hour of rain, and the next two hours.'), 2500);
       }
       this.primaryMap.once('moveend', () => this.syncAll());
       if (!this.geoWatch) this.geoWatch = navigator.geolocation.watchPosition((p) => this.setUserLoc(p.coords), () => {}, { enableHighAccuracy: false, maximumAge: 60e3 });
@@ -1702,6 +1773,7 @@ class App {
     segBind($('#src-seg'), (v) => this.setSource(v));
     this.updateSourceSeg();
     $('#btn-xsect').addEventListener('click', () => this.startXsect());
+    $('#btn-3d').addEventListener('click', () => (this.v3d ? this.exit3D() : this.enter3D()));
     $('#btn-product').addEventListener('click', () => this.openProducts());
     $('#btn-layers').addEventListener('click', () => this.openLayers());
     $('#btn-settings').addEventListener('click', () => this.openSettings());
@@ -1767,6 +1839,8 @@ class App {
       case 'mode-pro': this.closeSheet(); return this.setMode('pro');
       case 'mode-simple': this.closeSheet(); return this.setMode('simple');
       case 'back-live': if (this.exitL2()) return; return this.setHistory(null);
+      case 'exit-3d': return this.exit3D();
+      case 'v3d-here': return this.build3D(true);
       case 'close-inspect': return this.closeInspect();
       case 'clear-filter': delete this.state.filters[this.state.panels[this.state.active].p]; this.save(); this.applyPanelProducts(); return;
       case 'locate': this.closeSheet(); $('#welcome')?.remove(); return this.locate();
@@ -1943,13 +2017,131 @@ class App {
   }
 
   exitL2() {
-    if (!this.l2View) return false;
+    const was3d = this.exit3D();
+    if (!this.l2View) return was3d;
     this.l2View = null;
     const b = $('#history-banner');
     b.hidden = !this.historyEnd;
     $('button', b).textContent = 'Back to live';
     if (this.historyEnd) $('span', b).textContent = `Replaying ${U.dateTime(this.historyEnd, this.state.utc)}`;
     this.showFrame();
+    return true;
+  }
+
+  // ======================================================== 3D (Level II)
+
+  /** See the latest full volume scan in 3D around the middle of the map. */
+  async enter3D() {
+    if (!this.site) return this.toast('Pick a radar first.');
+    if (this.state.source === 'all') this.setSource('station');
+    this.exitL2();
+    this.togglePlay(false);
+    const panel = this.activePanel;
+    const map = panel.map;
+    const st = this.state;
+    const v = { panel, style: st.v3dStyle || 'cloud', thr: st.v3dThr ?? 20, exag: st.v3dExag ?? 3 };
+    this.v3d = v;
+    v.layer = new VolumeLayer('vol3d');
+    const pal = this.palette('REF');
+    const dom = DOMAINS.REF;
+    v.layer.setPalette(paletteTexture(pal, dom[0], dom[1]), dom);
+    v.layer.setOptions(this.v3dOptions());
+    map.addLayer(v.layer, map.getLayer(ANCHOR_RADAR) ? ANCHOR_RADAR : undefined);
+    panel.layer?.setVisible(false);
+    // Let people tilt and turn the map while in 3D (right-drag, ctrl-drag, two fingers).
+    map.setMaxPitch(80);
+    if ('_pitchWithRotate' in map.dragRotate) map.dragRotate._pitchWithRotate = true;
+    map.dragRotate.enable();
+    map.touchPitch.enable();
+    map.touchZoomRotate.enableRotation();
+    document.body.classList.add('v3d-on');
+    $('#btn-3d').classList.add('on');
+    this.render3DPanel('Finding the latest full volume scan…');
+    await this.build3D();
+    if (this.v3d === v) map.easeTo({ pitch: 62, bearing: map.getBearing() || -20, duration: 1200 });
+  }
+
+  v3dOptions() {
+    const v = this.v3d;
+    const shells = [v.thr, Math.min(v.thr + 20, 68), Math.min(v.thr + 35, 72)];
+    return { mode: v.style, thr: v.thr, shells, exag: v.exag };
+  }
+
+  /** Build the 3D box from the latest volume, centred on the map (or kept where it was). */
+  async build3D(here) {
+    const v = this.v3d;
+    if (!v) return;
+    const map = v.panel.map;
+    try {
+      const fr = this.timeline?.[this.frameIndex];
+      const at = this.historyEnd || (!this.live && fr && !fr.sweep ? fr.time + 600 : null);
+      const key = await latestLevel2(this.site.id, at);
+      if (!key) throw new Error('no full volume scan found');
+      if (!this.l2) this.l2 = new Level2();
+      if (this.l2.key !== key) this.render3DPanel('Downloading the full volume scan (about 5–20 MB)…');
+      const sum = await this.l2.load(key);
+      if (this.v3d !== v) return;
+      this.render3DPanel('Building the 3D view…');
+      if (here || !v.box) {
+        // Size the box to what's on screen (independent of tilt), within the radar's reach.
+        const c = map.getCenter();
+        const mpp = (40075016.7 * Math.cos((c.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+        const half = Math.max(30, Math.min(200, (map.getCanvas().clientWidth * mpp) / 1000 * 0.38));
+        let [lat, lon] = [c.lat, c.lng];
+        const pol = this.core.polar(sum.lat, sum.lon, 0, lat, lon);
+        if (pol.ground > 230) [lon, lat] = this.core.destination(sum.lat, sum.lon, pol.az, 230);
+        v.box = { lat, lon, half };
+      }
+      const b = v.box;
+      const vol = await this.l2.volume(0, b.lat, b.lon, b.half, 256, 64, 18, -10, 75);
+      if (this.v3d !== v) return;
+      v.vol = vol;
+      v.layer.setVolume(vol);
+      this.render3DPanel();
+    } catch (e) {
+      if (this.v3d === v) this.render3DPanel(`Couldn’t build the 3D view: ${e.message}`);
+    }
+  }
+
+  render3DPanel(status) {
+    const v = this.v3d;
+    const el = $('#v3d');
+    if (!v || !el) return;
+    el.hidden = false;
+    const m = v.vol?.meta;
+    const info = status || (m ? `${m.site} · full scan at ${U.clock(m.time, this.state.utc)} · ${m.cuts} elevations · ${U.fmtU(U.distance(2 * m.half_km, this.state.units.distance))} across` : '');
+    const seg = (id, val, opts) => `<div class="seg wide" id="${id}">${opts.map(([k, l]) => `<button type="button" role="radio" data-v="${k}" aria-checked="${k === val}">${l}</button>`).join('')}</div>`;
+    el.innerHTML = `<div class="now-head"><b>3D reflectivity</b><button class="icon-btn tiny" data-act="exit-3d" aria-label="Exit 3D">${ICON.x}</button></div>
+      <p class="note">${esc(info)}</p>
+      ${seg('v3d-style', v.style, [['cloud', 'Cloud'], ['shells', 'Shells']])}
+      <label class="field"><span>Weakest shown: <b id="v3d-thr-v">${v.thr} dBZ</b></span><input type="range" id="v3d-thr" min="5" max="55" step="1" value="${v.thr}"></label>
+      <label class="field"><span>Height: <b id="v3d-exag-v">×${v.exag}</b></span><input type="range" id="v3d-exag" min="1" max="8" step="0.5" value="${v.exag}"></label>
+      <p class="note">Drag with the right mouse button (or two fingers) to tilt and turn. Heights are above sea level, stretched to show storm tops.</p>
+      <div class="now-actions"><button type="button" class="btn small" data-act="v3d-here">Rebuild for this view</button></div>`;
+    const apply = () => { v.layer.setOptions(this.v3dOptions()); Object.assign(this.state, { v3dStyle: v.style, v3dThr: v.thr, v3dExag: v.exag }); this.save(); };
+    segBind($('#v3d-style', el), (x) => { v.style = x; apply(); });
+    $('#v3d-thr', el).addEventListener('input', (e) => { v.thr = +e.target.value; $('#v3d-thr-v', el).textContent = `${v.thr} dBZ`; apply(); });
+    $('#v3d-exag', el).addEventListener('input', (e) => { v.exag = +e.target.value; $('#v3d-exag-v', el).textContent = `×${v.exag}`; apply(); });
+  }
+
+  exit3D() {
+    const v = this.v3d;
+    if (!v) return false;
+    this.v3d = null;
+    const map = v.panel.map;
+    if (map.getLayer('vol3d')) map.removeLayer('vol3d');
+    $('#v3d').hidden = true;
+    $('#btn-3d').classList.remove('on');
+    document.body.classList.remove('v3d-on');
+    this.updateSiteVisibility();
+    map.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+    map.once('moveend', () => {
+      if (this.v3d) return;
+      map.setMaxPitch(0);
+      map.dragRotate.disable();
+      map.touchPitch.disable();
+      map.touchZoomRotate.disableRotation();
+    });
     return true;
   }
 
@@ -2067,7 +2259,7 @@ class App {
       <div class="field"><span>Mode</span><div class="seg wide" id="set-mode"><button type="button" role="radio" aria-checked="${this.simple}" data-v="simple">Simple</button><button type="button" role="radio" aria-checked="${!this.simple}" data-v="pro">Pro</button></div>
         <small class="note">${this.simple ? 'Simple keeps things plain: radar, rain totals and what’s coming to your places.' : 'Pro shows every product, elevation, panel and tool.'}</small></div>
       <label class="switch"><input type="checkbox" id="set-notify" ${s.notify ? 'checked' : ''}><span class="sw"></span><span class="lbl">Alerts for my places<small>Notifies you about warnings and rain on the way for your location and saved places while Watergaw is open.</small></span></label>
-      <label class="switch"><input type="checkbox" id="set-forecast" ${s.forecast ? 'checked' : ''}><span class="sw"></span><span class="lbl">Show the next hour<small>Projects current storms forward up to 60 minutes. A forecast, not a guarantee.</small></span></label>
+      <label class="switch"><input type="checkbox" id="set-forecast" ${s.forecast ? 'checked' : ''}><span class="sw"></span><span class="lbl">Show the next two hours<small>Projects rain and storms forward up to 2 hours, fading small showers that can’t be predicted that far. A forecast, not a guarantee.</small></span></label>
       ${this.simple ? '' : `<div class="field"><span>Go back in time</span><div class="row2"><input type="datetime-local" id="set-history" value="${histVal}" min="2022-02-19T00:00"><button type="button" class="btn small" data-act="back-live">Back to live</button></div>
         <small class="note">Replay any storm since February 2022 at this radar.</small></div>`}
       <h4>Display</h4>
@@ -2177,7 +2369,7 @@ class App {
     this.openSheet('About Watergaw', `
       <p><b>Pro-grade radar, free for everyone.</b> Watergaw draws NEXRAD data the way professional viewers do: straight from each radar's own polar scans, decoded on your device, with no paywall, account, ads or tracking.</p>
       <ul class="feat">
-        <li>What's coming to your places, in plain words, with the next hour of rain projected ahead</li>
+        <li>What's coming to your places, in plain words, with the next two hours of rain projected ahead</li>
         <li>Place search, saved places and alerts for warnings and incoming rain</li>
         <li>Forecast charts for any place: temperature, rain and snow, wind, alerts and 7 days</li>
         <li>All radars at once, or one station's full-resolution scans</li>
@@ -2188,6 +2380,7 @@ class App {
         <li>Storm-relative velocity at full resolution with live or manual storm motion</li>
         <li>Dual-pol: correlation coefficient, ZDR, KDP and hydrometeor classification</li>
         <li>Vertical cross-sections through any storm</li>
+        <li>A 3D view of storms from the full radar scan, as a cloud or nested shells</li>
         <li>Up to four synchronized panels, long loops, and replay of any date since 2022</li>
         <li>Storm tracks with arrival times, warnings with damage-threat tags, watches, SPC outlooks and storm reports</li>
         <li>Smooth or raw gates, range highlighting and GR-compatible color tables</li>

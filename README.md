@@ -21,8 +21,12 @@ Every feature that other radar apps put behind a subscription is free here.
 **For everyone (Simple mode, the default)**
 - **Search any place** (city, address or ZIP) and **save places** (home, school, family) to check in one tap.
 - **What's coming:** a plain-language card for your location or any place, such as "Heavy rain likely
-  around 4:35 PM (in about 20 min)", with a next-hour bar chart, active warnings and approaching storms.
-- **Future radar:** the next hour of rain, projected from the radar's own scans (shown as a forecast).
+  around 4:35 PM (in about 20 min)", with a two-hour bar chart, active warnings and approaching storms.
+  It checks the hybrid scan and nearby weather stations too, so snow under a blocked or overshooting
+  radar beam still shows up.
+- **Future radar:** the next two hours of rain and snow, projected from the radar's own scans (shown as a
+  forecast), with the chance of rain or snow at any spot.
+- **3D view:** see the latest full radar scan as a 3D cloud or nested storm shells you can tilt and turn.
 - **Alerts** when a warning covers your location or a saved place, or rain is about to start (while the app is open).
 - **Forecast & charts** for any place, or any spot you tap: 48-hour temperature, rain and snow, and wind
   charts with alerts shaded in, plus a 7-day outlook (National Weather Service).
@@ -55,11 +59,12 @@ Every feature that other radar apps put behind a subscription is free here.
 
 ```
 core/        Rust: Level III and Level II decoders, GRIB2/PNG (MRMS), rain nowcast,
-             cross-sections, beam geometry, sweep meshes
-             -> compiled to docs/wasm/watergaw_core.wasm (~310 KB, no wasm-bindgen)
+             cross-sections, 3D volume grids, beam geometry, sweep meshes
+             -> compiled to docs/wasm/watergaw_core.wasm (~365 KB, no wasm-bindgen)
 docs/        the site GitHub Pages serves (no build step besides the .wasm)
   js/app.js            state, panels, timeline, inspector, sheets
   js/radar-layer.js    MapLibre custom WebGL2 layer that draws a sweep
+  js/volume-layer.js   MapLibre custom WebGL2 layer that ray-marches a 3D volume
   js/nexrad.js         product catalog, S3 listings, worker pool, frame cache
   js/decode-worker.js  fetches + decodes radar files off the main thread (WASM)
   js/overlays.js       warnings, storms, reports, SPC, gauges, lightning, hurricanes,
@@ -86,9 +91,26 @@ The Level III decoder is tested gate-for-gate against [MetPy](https://unidata.gi
 on real files for every supported product, the Level II decoder matches MetPy cut for cut, the
 GRIB2 reader matches pygrib/eccodes, and the nowcast recovers a known storm motion (`cargo test`).
 
-**Rain nowcast.** Two recent scans go onto a 2 km grid, block matching finds how the rain moved,
-and semi-Lagrangian advection carries the latest scan forward in the radar's own polar layout,
-so forecasts render and inspect exactly like real scans.
+**Rain nowcast** (`core/src/sprog.rs`). The last four low-tilt scans (about 15 minutes) go onto a
+2 km grid. A dense motion field is solved coarse to fine with the variational echo tracking
+objective (as in MAPLE and pySTEPS). Each forecast is split into eight scale bands with an FFT;
+how fast each band loses its pattern is measured from the scans, and small showers fade faster
+than big rain areas (S-PROG). Probability matching keeps intensities realistic, and
+semi-Lagrangian backtracking carries the result up to two hours ahead. The chance of rain at a
+spot uses the local Lagrangian method: the share of rainy cells in a neighbourhood upwind, wider
+for longer leads (calibrated to 0.7 km per minute).
+
+To score nowcasts against what the radar saw next, download consecutive base reflectivity (N0B)
+files for one radar into a folder and run
+`cargo run --release --example verify_nowcast -- FOLDER [FOLDER...]`. On five cases (a derecho,
+Hurricane Helene, a Chicago snowstorm, Oklahoma supercells and Utah snow), the new nowcast beat
+the old two-scan block matcher at nearly every lead from 10 to 120 minutes: critical success
+index at 20 dBZ up 0.01–0.05 (up to 0.12 on the supercells) and the Brier score of rain chances
+32–42% lower.
+
+**3D view.** The Level II volume is resampled onto a 256 × 256 × 64 box (heights above sea level)
+by interpolating between beams, uploaded as a 3D texture, and ray-marched on the GPU as a glowing
+cloud or as lit shells at three reflectivity levels.
 
 ## Building
 

@@ -727,6 +727,13 @@ export class Overlays {
     if (inc.status === 'rejected') throw inc.reason;
   }
 
+  /** Weather station reports (METARs) inside [west, south, east, north] degrees. */
+  async metarsInBox(box) {
+    const geom = `geometry=${box.join(',')}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects`;
+    const d = await getJSON(`${AWC}/42/query?where=1%3D1&outFields=station_id,observation_time,wx_string,temp_c&f=geojson&${geom}&resultRecordCount=2000`);
+    return d.features || [];
+  }
+
   async loadAviation(force) {
     const map = this.app.primaryMap;
     if (!map) return;

@@ -90,27 +90,50 @@ export function wrap(w) {
       return { meta: m, values: new Float32Array(values) };
     },
     /**
-     * Rain nowcast from two sweeps of the same product (older, newer).
-     * Returns { summary, frames: Uint8Array[] (one per lead time), field }.
+     * Rain nowcast from recent sweeps of one product, oldest first (see
+     * core/src/sprog.rs). Returns { summary, frames: Uint8Array[] (codes per
+     * lead, in summary.layout), probs: Uint8Array[] (3 thresholds x n x n per
+     * lead, on summary.prob), field }.
      */
-    nowcast(older, newer, dt, leadSeconds, fallback = [0, 0]) {
+    nowcast(sweeps, leadSeconds, fallback = [0, 0]) {
       const put = (bytes) => { const p = w.of_alloc(bytes.byteLength); new Uint8Array(mem(), p, bytes.byteLength).set(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)); return [p, bytes.byteLength]; };
-      const geom = (m) => [m.rows, m.gates, m.gate_km, m.first_gate_km, m.az0, m.delta, m.elevation];
-      const params = new Float64Array([...geom(older.meta), ...geom(newer.meta), dt]);
+      const nf = sweeps.length;
+      const params = new Float64Array(nf * 8);
+      const luts = new Float32Array(nf * 256);
+      let total = 0;
+      sweeps.forEach((s, i) => {
+        const m = s.meta;
+        params.set([m.rows, m.gates, m.gate_km, m.first_gate_km, m.az0, m.delta, m.elevation, m.scan_time], i * 8);
+        for (let c = 0; c < 256; c++) luts[i * 256 + c] = s.flags[c] === 0 ? s.lut[c] : NaN;
+        total += s.codes.length;
+      });
+      const codes = new Uint8Array(total);
+      let off = 0;
+      for (const s of sweeps) { codes.set(s.codes, off); off += s.codes.length; }
       const steps = new Float64Array(leadSeconds);
-      const lutA = new Float32Array(older.lut.map((v, i) => (older.flags[i] === 0 ? v : NaN)));
-      const lutB = new Float32Array(newer.lut.map((v, i) => (newer.flags[i] === 0 ? v : NaN)));
-      const bufs = [put(params), put(older.codes), put(lutA), put(newer.codes), put(lutB), put(steps)];
-      const [pp, [ap, al], la, [bp, bl], lb, sp] = [bufs[0][0], bufs[1], bufs[2][0], bufs[3], bufs[4][0], bufs[5][0]];
-      const blob = w.of_nowcast(pp, ap, al, la, bp, bl, lb, sp, steps.length, fallback[0], fallback[1]);
+      const bufs = [put(params), put(codes), put(luts), put(steps)];
+      const blob = w.of_nowcast(bufs[0][0], nf, bufs[1][0], total, bufs[2][0], bufs[3][0], steps.length, fallback[0], fallback[1]);
       for (const [p, n] of bufs) w.of_free(p, n);
-      const [meta, codes, field] = take(blob);
+      const [meta, out, prob, field] = take(blob);
       const summary = JSON.parse(new TextDecoder().decode(meta));
       if (summary.error) throw new Error(summary.error);
-      const all = new Uint8Array(codes);
-      const n = newer.codes.length;
-      const frames = leadSeconds.map((_, i) => all.slice(i * n, (i + 1) * n));
-      return { summary, frames, field: new Float32Array(field) };
+      const all = new Uint8Array(out);
+      const n = summary.layout.rows * summary.layout.gates;
+      const pn = summary.prob.n * summary.prob.n * 3;
+      const allP = new Uint8Array(prob);
+      return {
+        summary,
+        frames: leadSeconds.map((_, i) => all.slice(i * n, (i + 1) * n)),
+        probs: leadSeconds.map((_, i) => allP.slice(i * pn, (i + 1) * pn)),
+        field: new Float32Array(field),
+      };
+    },
+    /** A 3D box of the loaded Level II volume (codes x, then y, then z). */
+    level2Volume(moment, lat, lon, halfKm, nxy, nz, topKm, vmin, vmax) {
+      const [meta, codes] = take(w.of_level2_volume(moment, lat, lon, halfKm, nxy, nz, topKm, vmin, vmax));
+      const m = JSON.parse(new TextDecoder().decode(meta));
+      if (m.error) throw new Error(m.error);
+      return { meta: m, codes: new Uint8Array(codes) };
     },
   };
 }

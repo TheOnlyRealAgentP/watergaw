@@ -10,6 +10,7 @@ pub mod grib2;
 pub mod level2;
 pub mod level3;
 pub mod nowcast;
+pub mod sprog;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {

@@ -181,80 +181,119 @@ pub extern "C" fn of_beam_height(slant_km: f64, elev_deg: f64) -> f64 {
     geo::beam_height_km(slant_km, elev_deg)
 }
 
-/// Rain nowcast. `params` holds, for the older then the newer sweep,
-/// [rows, gates, gate_km, first_km, az0, delta, elevation], then the seconds
-/// between them (15 numbers). `steps` are lead times in seconds. When no rain
-/// can be tracked, the fallback motion (km/s east, north) is used instead.
-/// Parts: JSON summary, future codes for every step back to back, motion field
-/// (f32 u, v per block, km/s).
+/// Rain nowcast from `nframes` recent sweeps of one product, oldest first
+/// (see [`crate::sprog`]). `params` holds, per frame, [rows, gates, gate_km,
+/// first_km, az0, delta, elevation, scan time (Unix s)]; `codes` is every
+/// frame's codes back to back and `luts` 256 f32 values per frame (NaN = no
+/// data). `steps` are lead times in seconds. When there's too little rain to
+/// track, the fallback motion (km/s east, north) is used.
+///
+/// Parts: JSON summary (forecast sweep layout, probability grid, motion,
+/// scale lifetimes); forecast codes for every step back to back in that
+/// layout, encoded with the newest frame's table; probabilities (0–100, 255 =
+/// unknown) for every step, then threshold, on the probability grid; and the
+/// motion field (f32 u, v in km/s) on the probability grid.
 ///
 /// # Safety
-/// All pointers must be valid for the lengths given; LUTs hold 256 f32 values.
+/// All pointers must be valid for the lengths given.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn of_nowcast(
     params: *const f64,
-    prev: *const u8,
-    prev_len: usize,
-    prev_lut: *const f32,
-    cur: *const u8,
-    cur_len: usize,
-    cur_lut: *const f32,
+    nframes: usize,
+    codes: *const u8,
+    codes_len: usize,
+    luts: *const f32,
     steps: *const f64,
     nsteps: usize,
     fallback_u: f64,
     fallback_v: f64,
 ) -> *mut Blob {
-    use crate::nowcast::{advect, estimate_motion, to_grid, Motion, Polar};
-    let p = unsafe { std::slice::from_raw_parts(params, 15) };
-    let mk = |codes: &'static [u8], lut: &'static [f32], o: usize| Polar {
-        codes,
-        lut,
-        rows: p[o] as usize,
-        gates: p[o + 1] as usize,
-        gate_km: p[o + 2],
-        first_km: p[o + 3],
-        az0: p[o + 4],
-        delta: p[o + 5],
-        elev: p[o + 6],
-    };
-    let (a, la, b, lb, st) = unsafe {
+    use crate::nowcast::Polar;
+    use crate::sprog::{encoder, forecast, to_polar, Options, PolarLayout, PROB_THRESHOLDS};
+    if nframes == 0 {
+        return blob([b"{\"error\":\"no frames\"}".to_vec(), vec![], vec![], vec![]]);
+    }
+    let (p, all, luts, st) = unsafe {
         (
-            std::slice::from_raw_parts(prev, prev_len),
-            std::slice::from_raw_parts(prev_lut, 256),
-            std::slice::from_raw_parts(cur, cur_len),
-            std::slice::from_raw_parts(cur_lut, 256),
+            std::slice::from_raw_parts(params, nframes * 8),
+            std::slice::from_raw_parts(codes, codes_len),
+            std::slice::from_raw_parts(luts, nframes * 256),
             std::slice::from_raw_parts(steps, nsteps),
         )
     };
-    let older = mk(a, la, 0);
-    let newer = mk(b, lb, 7);
-    if older.rows * older.gates != a.len() || newer.rows * newer.gates != b.len() {
-        return blob([b"{\"error\":\"sweep size mismatch\"}".to_vec(), vec![], vec![], vec![]]);
+    let mut frames = Vec::with_capacity(nframes);
+    let mut times = Vec::with_capacity(nframes);
+    let mut off = 0;
+    for f in 0..nframes {
+        let q = &p[f * 8..f * 8 + 8];
+        let (rows, gates) = (q[0] as usize, q[1] as usize);
+        let len = rows * gates;
+        if off + len > all.len() {
+            return blob([b"{\"error\":\"sweep size mismatch\"}".to_vec(), vec![], vec![], vec![]]);
+        }
+        frames.push(Polar {
+            codes: &all[off..off + len],
+            lut: &luts[f * 256..f * 256 + 256],
+            rows,
+            gates,
+            gate_km: q[2],
+            first_km: q[3],
+            az0: q[4],
+            delta: q[5],
+            elev: q[6],
+        });
+        times.push(q[7]);
+        off += len;
     }
-    let dt = p[14];
-    let g0 = to_grid(&older, 2.0, 18.0);
-    let g1 = to_grid(&newer, 2.0, 18.0);
-    let mut m = estimate_motion(&g0, &g1, dt);
-    let tracked = m.valid;
-    if tracked == 0 && (fallback_u != 0.0 || fallback_v != 0.0) {
-        m = Motion::uniform(g1.half, fallback_u as f32, fallback_v as f32);
+    let fallback = (fallback_u != 0.0 || fallback_v != 0.0).then_some((fallback_u, fallback_v));
+    let fc = forecast(&frames, &times, st, Options { fallback, ..Options::default() });
+    let newest = &frames[nframes - 1];
+    let lay = PolarLayout::for_forecast(&fc, newest.elev);
+    let enc = encoder(newest.lut);
+    let mut out = Vec::with_capacity(lay.rows * lay.gates * st.len());
+    let mut prob = Vec::with_capacity(fc.prob_n * fc.prob_n * 3 * st.len());
+    for lead in &fc.leads {
+        out.extend(to_polar(&lead.field, &lay, &enc));
+        for t in &lead.prob {
+            prob.extend_from_slice(t);
+        }
     }
-    let mut codes = Vec::with_capacity(b.len() * nsteps);
-    for &tau in st {
-        codes.extend(advect(&newer, &m, tau));
+    // Motion on the probability grid (every other cell).
+    let m = &fc.motion;
+    let mut field = Vec::with_capacity(fc.prob_n * fc.prob_n * 2);
+    for j in 0..fc.prob_n {
+        for i in 0..fc.prob_n {
+            let c = (2 * j).min(m.nb - 1) * m.nb + (2 * i).min(m.nb - 1);
+            field.push(m.u[c]);
+            field.push(m.v[c]);
+        }
     }
     let (mu, mv) = m.mean();
-    let field: Vec<f32> = m.u.iter().zip(&m.v).flat_map(|(u, v)| [*u, *v]).collect();
+    let scales: Vec<String> = fc.scales.iter().map(|s| format!("[{:.1},{:.1}]", s.km, s.lifetime_min)).collect();
     let meta = format!(
-        "{{\"tracked_blocks\":{},\"blocks\":{},\"mean_u\":{},\"mean_v\":{},\"speed_kmh\":{},\"dir_to\":{}}}",
-        tracked,
-        m.nb,
+        "{{\"frames\":{},\"rain_cells\":{},\"tracked\":{},\"mean_u\":{},\"mean_v\":{},\"speed_kmh\":{},\"dir_to\":{},\
+\"layout\":{{\"rows\":{},\"gates\":{},\"gate_km\":{},\"first_gate_km\":{},\"az0\":{},\"delta\":{}}},\
+\"prob\":{{\"n\":{},\"cell\":{},\"half\":{},\"thresholds\":[{}]}},\"scales\":[{}]}}",
+        nframes,
+        fc.rain_cells,
+        m.valid > 0,
         num(mu),
         num(mv),
         num((mu * mu + mv * mv).sqrt() * 3600.0),
         num(mu.atan2(mv).to_degrees().rem_euclid(360.0)),
+        lay.rows,
+        lay.gates,
+        num(lay.gate_km),
+        num(lay.first_km),
+        num(lay.az0),
+        num(lay.delta),
+        fc.prob_n,
+        num(fc.prob_cell),
+        num(fc.half),
+        PROB_THRESHOLDS.iter().map(|t| format!("{t}")).collect::<Vec<_>>().join(","),
+        scales.join(","),
     );
-    blob([meta.into_bytes(), codes, f32_bytes(&field), vec![]])
+    blob([meta.into_bytes(), out, prob, f32_bytes(&field)])
 }
 
 /// Crop a PNG-packed GRIB2 field (MRMS) to a box, max-pooled onto an
@@ -322,6 +361,27 @@ pub extern "C" fn of_level2_xsect(moment: u32, lat_a: f64, lon_a: f64, lat_b: f6
             let vals = v.cross_section(name, (lat_a, lon_a), (lat_b, lon_b), nx as usize, nz as usize, top_km);
             let elevs: Vec<String> = v.cuts_of(name).iter().map(|c| format!("{:.2}", c.elevation)).collect();
             blob([format!("{{\"beams\":[{}]}}", elevs.join(",")).into_bytes(), f32_bytes(&vals), vec![], vec![]])
+        }
+        None => blob([b"{\"error\":\"no volume loaded\"}".to_vec(), vec![], vec![], vec![]]),
+    })
+}
+
+/// A 3D box of the loaded volume (moment: 0 REF, 1 VEL, 2 ZDR, 3 RHO) for
+/// volume rendering: see [`crate::level2::Volume::grid3d`]. Parts: JSON
+/// (box, value range, volume time), codes nxy * nxy * nz.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn of_level2_volume(moment: u32, lat: f64, lon: f64, half_km: f64, nxy: u32, nz: u32, top_km: f64, vmin: f32, vmax: f32) -> *mut Blob {
+    let name = ["REF", "VEL", "ZDR", "RHO"].get(moment as usize).copied().unwrap_or("REF");
+    VOLUME.with(|cell| match cell.borrow().as_ref() {
+        Some(v) => {
+            let codes = v.grid3d(name, lat, lon, half_km, nxy as usize, nz as usize, top_km, vmin, vmax);
+            let cuts = v.cuts_of(name).len();
+            let meta = format!(
+                "{{\"lat\":{},\"lon\":{},\"half_km\":{},\"nxy\":{},\"nz\":{},\"top_km\":{},\"vmin\":{},\"vmax\":{},\"time\":{},\"site\":\"{}\",\"radar_lat\":{},\"radar_lon\":{},\"radar_km\":{},\"cuts\":{}}}",
+                num(lat), num(lon), num(half_km), nxy, nz, num(top_km), num(vmin as f64), num(vmax as f64), num(v.time), esc(&v.site), num(v.lat), num(v.lon), num(v.height_m / 1000.0), cuts
+            );
+            blob([meta.into_bytes(), codes, vec![], vec![]])
         }
         None => blob([b"{\"error\":\"no volume loaded\"}".to_vec(), vec![], vec![], vec![]]),
     })

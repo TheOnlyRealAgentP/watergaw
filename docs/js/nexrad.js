@@ -202,6 +202,11 @@ export class Level2 {
   cut(i) {
     return this.call({ l2cut: i });
   }
+
+  /** 3D box of the loaded volume: moment 0 REF, 1 VEL, 2 ZDR, 3 RHO. */
+  volume(moment, lat, lon, half, nxy, nz, top, vmin, vmax) {
+    return this.call({ l2vol: { moment, lat, lon, half, nxy, nz, top, vmin, vmax } });
+  }
 }
 
 /** Worker pool that decodes files, with an LRU cache of decoded sweeps. */
@@ -249,11 +254,10 @@ export class SweepStore {
     return this.post({ mrms: { url, box, width, height } });
   }
 
-  /** Rain nowcast in a worker (sweeps are copied, not transferred). */
-  nowcast(older, newer, leads, fallback) {
+  /** Rain nowcast in a worker from recent sweeps, oldest first (copied, not transferred). */
+  nowcast(sweeps, leads, fallback) {
     const pick = (s) => ({ meta: s.meta, codes: s.codes, lut: s.lut, flags: s.flags });
-    const dt = newer.meta.scan_time - older.meta.scan_time;
-    return this.post({ nowcast: { older: pick(older), newer: pick(newer), dt, leads, fallback } });
+    return this.post({ nowcast: { sweeps: sweeps.map(pick), leads, fallback } });
   }
 
   get(key) {

@@ -4,7 +4,7 @@ import { loadCore } from './core.js';
 const ready = loadCore();
 
 self.onmessage = async (e) => {
-  const { id, url, nowcast, mrms, l2load, l2xsect, l2cut } = e.data;
+  const { id, url, nowcast, mrms, l2load, l2xsect, l2cut, l2vol } = e.data;
   try {
     const core = await ready;
     if (l2load) {
@@ -18,6 +18,12 @@ self.onmessage = async (e) => {
       const { moment, a, b, nx, nz, top } = l2xsect;
       const out = core.level2Xsect(moment, a, b, nx, nz, top);
       self.postMessage({ id, result: out }, [out.values.buffer]);
+      return;
+    }
+    if (l2vol) {
+      const { moment, lat, lon, half, nxy, nz, top, vmin, vmax } = l2vol;
+      const out = core.level2Volume(moment, lat, lon, half, nxy, nz, top, vmin, vmax);
+      self.postMessage({ id, result: out }, [out.codes.buffer]);
       return;
     }
     if (l2cut != null) {
@@ -35,9 +41,9 @@ self.onmessage = async (e) => {
       return;
     }
     if (nowcast) {
-      const { older, newer, dt, leads, fallback } = nowcast;
-      const out = core.nowcast(older, newer, dt, leads, fallback);
-      self.postMessage({ id, nowcast: out }, out.frames.map((f) => f.buffer));
+      const { sweeps, leads, fallback } = nowcast;
+      const out = core.nowcast(sweeps, leads, fallback);
+      self.postMessage({ id, nowcast: out }, [...out.frames, ...out.probs].map((f) => f.buffer));
       return;
     }
     const res = await fetch(url);

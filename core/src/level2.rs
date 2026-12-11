@@ -227,53 +227,48 @@ impl Volume {
             return out;
         }
         let (az_ab, dist) = geo::inverse(a.0, a.1, b.0, b.1);
-        let half_beam = (0.95f64 / 2.0).to_radians();
+        let zs: Vec<f64> = (0..nz).map(|iz| top_km * (1.0 - (iz as f64 + 0.5) / nz as f64)).collect();
+        let mut col = vec![f32::NAN; nz];
         for ix in 0..nx {
             let t = (ix as f64 + 0.5) / nx as f64;
             let (lat, lon) = geo::destination(a.0, a.1, az_ab, dist * t);
             let (az, ground) = geo::inverse(self.lat, self.lon, lat, lon);
-            // Beam centre height and value for every cut at this ground range.
-            let beams: Vec<(f64, f64, Option<f32>)> = cuts
-                .iter()
-                .map(|c| {
-                    let slant = geo::slant_range_km(ground, c.elevation);
-                    let h = geo::beam_height_km(slant, c.elevation);
-                    (h, slant * half_beam, c.sample(az, slant))
-                })
-                .collect();
+            column(&cuts, az, ground, &zs, &mut col);
             for iz in 0..nz {
-                let z = top_km * (1.0 - (iz as f64 + 0.5) / nz as f64);
-                // Nearest beam below and above this height.
-                let mut below: Option<usize> = None;
-                let mut above: Option<usize> = None;
-                for (k, &(h, _, _)) in beams.iter().enumerate() {
-                    if h <= z && below.is_none_or(|j| beams[j].0 < h) {
-                        below = Some(k);
+                out[iz * nx + ix] = col[iz];
+            }
+        }
+        out
+    }
+
+    /// A box of the volume for 3D views: `nxy` x `nxy` columns covering
+    /// +-`half_km` east and north of (lat, lon), and `nz` levels from sea
+    /// level up to `top_km` above sea level. Values are byte codes, x fastest
+    /// then y (south to north) then z (bottom up): 0 where there's no echo
+    /// (or below `vmin`), else 1 + 254 (v - vmin) / (vmax - vmin), clamped.
+    #[allow(clippy::too_many_arguments)]
+    pub fn grid3d(&self, moment: &str, lat: f64, lon: f64, half_km: f64, nxy: usize, nz: usize, top_km: f64, vmin: f32, vmax: f32) -> Vec<u8> {
+        let cuts = self.cuts_of(moment);
+        let mut out = vec![0u8; nxy * nxy * nz];
+        if cuts.is_empty() {
+            return out;
+        }
+        let radar_km = self.height_m / 1000.0;
+        // Heights of the level centres above the radar.
+        let zs: Vec<f64> = (0..nz).map(|k| top_km * (k as f64 + 0.5) / nz as f64 - radar_km).collect();
+        let kx = 111.32 * lat.to_radians().cos();
+        let mut col = vec![f32::NAN; nz];
+        let scale = 254.0 / (vmax - vmin);
+        for j in 0..nxy {
+            let y = -half_km + (j as f64 + 0.5) * 2.0 * half_km / nxy as f64;
+            for i in 0..nxy {
+                let x = -half_km + (i as f64 + 0.5) * 2.0 * half_km / nxy as f64;
+                let (az, ground) = geo::inverse(self.lat, self.lon, lat + y / 110.57, lon + x / kx);
+                column(&cuts, az, ground, &zs, &mut col);
+                for (k, &v) in col.iter().enumerate() {
+                    if v.is_finite() && v >= vmin {
+                        out[(k * nxy + j) * nxy + i] = (1.0 + (v - vmin) * scale).round().clamp(1.0, 255.0) as u8;
                     }
-                    if h > z && above.is_none_or(|j| beams[j].0 > h) {
-                        above = Some(k);
-                    }
-                }
-                let v = match (below, above) {
-                    (Some(i), Some(j)) => {
-                        let (hi, wi, vi) = beams[i];
-                        let (hj, wj, vj) = beams[j];
-                        match (vi, vj) {
-                            (Some(x), Some(y)) => {
-                                let f = ((z - hi) / (hj - hi)).clamp(0.0, 1.0) as f32;
-                                Some(x + (y - x) * f)
-                            }
-                            (Some(x), None) if z - hi <= wi => Some(x),
-                            (None, Some(y)) if hj - z <= wj => Some(y),
-                            _ => None,
-                        }
-                    }
-                    (Some(i), None) => (z - beams[i].0 <= beams[i].1).then_some(beams[i].2).flatten(),
-                    (None, Some(j)) => (beams[j].0 - z <= beams[j].1).then_some(beams[j].2).flatten(),
-                    _ => None,
-                };
-                if let Some(v) = v {
-                    out[iz * nx + ix] = v;
                 }
             }
         }
@@ -281,9 +276,78 @@ impl Volume {
     }
 }
 
+/// Values at heights `zs` (km above the radar) in one column of the volume,
+/// at azimuth `az` and ground range `ground` from the radar. Interpolates in
+/// height between the beams just below and above; a lone beam counts for
+/// half its width. NaN where no beam reaches.
+fn column(cuts: &[&Cut], az: f64, ground: f64, zs: &[f64], out: &mut [f32]) {
+    let half_beam = (0.95f64 / 2.0).to_radians();
+    // Beam centre height, half-width and value for every cut at this range.
+    let beams: Vec<(f64, f64, Option<f32>)> = cuts
+        .iter()
+        .map(|c| {
+            let slant = geo::slant_range_km(ground, c.elevation);
+            let h = geo::beam_height_km(slant, c.elevation);
+            (h, slant * half_beam, c.sample(az, slant))
+        })
+        .collect();
+    for (o, &z) in out.iter_mut().zip(zs) {
+        // Nearest beam below and above this height.
+        let mut below: Option<usize> = None;
+        let mut above: Option<usize> = None;
+        for (k, &(h, _, _)) in beams.iter().enumerate() {
+            if h <= z && below.is_none_or(|j| beams[j].0 < h) {
+                below = Some(k);
+            }
+            if h > z && above.is_none_or(|j| beams[j].0 > h) {
+                above = Some(k);
+            }
+        }
+        let v = match (below, above) {
+            (Some(i), Some(j)) => {
+                let (hi, wi, vi) = beams[i];
+                let (hj, wj, vj) = beams[j];
+                match (vi, vj) {
+                    (Some(x), Some(y)) => {
+                        let f = ((z - hi) / (hj - hi)).clamp(0.0, 1.0) as f32;
+                        Some(x + (y - x) * f)
+                    }
+                    (Some(x), None) if z - hi <= wi => Some(x),
+                    (None, Some(y)) if hj - z <= wj => Some(y),
+                    _ => None,
+                }
+            }
+            (Some(i), None) => (z - beams[i].0 <= beams[i].1).then_some(beams[i].2).flatten(),
+            (None, Some(j)) => (beams[j].0 - z <= beams[j].1).then_some(beams[j].2).flatten(),
+            _ => None,
+        };
+        *o = v.unwrap_or(f32::NAN);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 3D box of a local Archive II file (set WATERGAW_L2): prints the
+    /// strongest reflectivity at each height. Skipped without the variable.
+    #[test]
+    fn level2_grid3d() {
+        let Ok(path) = std::env::var("WATERGAW_L2") else { return };
+        let v = decode(&std::fs::read(path).unwrap(), &["REF"]).unwrap();
+        let t = std::time::Instant::now();
+        let (nxy, nz, top) = (256, 64, 18.0);
+        let g = v.grid3d("REF", v.lat, v.lon, 150.0, nxy, nz, top, -10.0, 75.0);
+        println!("grid3d {:?}, {} cuts", t.elapsed(), v.cuts_of("REF").len());
+        for k in (0..nz).step_by(4).rev() {
+            let layer = &g[k * nxy * nxy..(k + 1) * nxy * nxy];
+            let max = *layer.iter().max().unwrap();
+            let echo = layer.iter().filter(|&&c| c > 0).count();
+            let dbz = if max > 0 { -10.0 + (max as f64 - 1.0) * 85.0 / 254.0 } else { f64::NAN };
+            println!("{:5.1} km  max {:5.1} dBZ  echo cells {echo}", top * (k as f64 + 0.5) / nz as f64, dbz);
+        }
+        assert!(g.iter().any(|&c| c > 0));
+    }
 
     /// Prints per-cut statistics for a local Archive II file (set WATERGAW_L2),
     /// for comparison with MetPy. Skipped when the variable isn't set.
