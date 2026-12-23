@@ -1,13 +1,14 @@
 // Watergaw service worker: instant app shell, offline start, cached radar files.
-const VERSION = 'watergaw-1.12.0';
+const VERSION = 'watergaw-1.13.0';
 const SHELL = `${VERSION}-shell`;
 const RADAR = 'watergaw-radar-files';
 const ASSETS = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/core.js', 'js/places.js', 'js/forecast.js', 'js/moon-tides.js', 'js/wind.js', 'js/route.js', 'js/decode-worker.js', 'js/nexrad.js', 'js/overlays.js', 'js/palettes.js',
-  'js/radar-layer.js', 'js/volume-layer.js', 'js/style.js', 'js/units.js', 'js/geo.js', 'wasm/watergaw_core.wasm', 'data/sites.json', 'data/tides.json',
+  'js/app.js', 'js/core.js', 'js/places.js', 'js/forecast.js', 'js/moon-tides.js', 'js/satellite.js', 'js/wind.js', 'js/route.js', 'js/decode-worker.js', 'js/nexrad.js', 'js/overlays.js', 'js/palettes.js',
+  'js/radar-layer.js', 'js/volume-layer.js', 'js/style.js', 'js/units.js', 'js/geo.js', 'wasm/watergaw_core.wasm', 'data/sites.json', 'data/tides.json', 'data/satellite.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/christmas.svg', 'icons/christmas-192.png', 'manifest-christmas.webmanifest',
   'vendor/maplibre-gl/maplibre-gl.js', 'vendor/maplibre-gl/maplibre-gl.css', 'vendor/inter/inter.css', 'vendor/inter/inter-latin.woff2', 'vendor/inter/inter-latin-ext.woff2',
+  ...Array.from({ length: 36 }, (_, i) => `moon/${String(i).padStart(2, '0')}.webp`),
   'vendor/watergaw-wind/js/wind-engine.js', 'vendor/watergaw-wind/js/wind-core.js', 'vendor/watergaw-wind/js/wind-worker.js', 'vendor/watergaw-wind/js/wind-particles.js', 'vendor/watergaw-wind/wasm/watergaw_wind.wasm',
 ];
 const MAX_RADAR_FILES = 240;

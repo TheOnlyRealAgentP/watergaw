@@ -10,6 +10,7 @@ import { Overlays, WARNING_TYPES, MRMS_LAYERS, MRMS_LEGEND, MOSAIC_LEGEND, GAUGE
 import { searchPlaces, summarize, intensityWord, placeNear, metarPrecip } from './places.js';
 import { VolumeLayer } from './volume-layer.js';
 import { moonHtml, tidesHtml, nearestTides, loadTides, tideStations, COAST_KM } from './moon-tides.js';
+import { SatelliteMode } from './satellite.js';
 import { loadForecast, charts, days, alertChips, summaryLine, emoji, tempOf } from './forecast.js';
 import { WindField, WindAnimation, WIND_STOPS } from './wind.js';
 import { planDrive, routeGeoJSON, describe as describeStop, driveChart, LEVEL_COLOR } from './route.js';
@@ -17,7 +18,7 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
@@ -55,6 +56,7 @@ const DEFAULTS = {
   smooth: true,
   opacity: 1,
   utc: false,
+  sat: { kind: 'GEOCOLOR', view: '' },
   basemap: 'dark',
   autoSite: false,
   units: { ...U.DEFAULT_UNITS },
@@ -1852,6 +1854,7 @@ class App {
     $('#btn-3d').addEventListener('click', () => (this.v3d ? this.exit3D() : this.enter3D()));
     $('#btn-product').addEventListener('click', () => this.openProducts());
     $('#btn-layers').addEventListener('click', () => this.openLayers());
+    $('#btn-sat').addEventListener('click', () => this.openSatellite());
     $('#btn-settings').addEventListener('click', () => this.openSettings());
     $('#btn-alerts').addEventListener('click', () => this.openAlerts());
     $('#btn-locate').addEventListener('click', () => this.locate());
@@ -1924,6 +1927,20 @@ class App {
       case 'about': return this.openAbout();
       case 'install': return this.install();
     }
+  }
+
+  /** NOAA's satellite pictures over the whole screen, at the chosen place or where the map is. */
+  openSatellite() {
+    this.closeSheet(); this.togglePlay(false);
+    this.sat ??= new SatelliteMode({
+      spot: () => {
+        if (this.focus) return { lat: this.focus.lat, lon: this.focus.lon, mark: true };
+        const m = this.panels[this.state.active]?.map;
+        return m && m.getZoom() > 4.5 ? { lat: m.getCenter().lat, lon: m.getCenter().lng } : null;
+      },
+      prefs: this.state.sat, save: () => this.save(), utc: () => this.state.utc,
+    });
+    this.sat.show().catch(() => { this.sat = null; this.toast('The satellite view couldn’t load. Check your connection.'); });
   }
 
   onKey(e) {
@@ -2476,7 +2493,7 @@ class App {
         <li>Smooth or raw gates, range highlighting and GR-compatible color tables</li>
       </ul>
       <h4>Data</h4>
-      <p class="note">NEXRAD Level II and III and MRMS from the NOAA Open Data Dissemination program (AWS, Unidata). Lightning: NOAA nowCOAST (NLDN/GLD360). Hurricanes: National Hurricane Center. Forecasts: National Weather Service. Earthquakes: USGS. Wildfires: NIFC. Aviation: NOAA Aviation Weather Center. Tides: NOAA CO-OPS predictions. Moon: worked out on your device. Wind: NOAA GFS via Watergaw Wind. Routes: OSRM / OpenStreetMap. Flight charts: FAA. Place search: OpenStreetMap (Photon). Warnings: National Weather Service API. Watches, mesoscale discussions, storm attributes, storm reports, the national mosaic and MRMS rainfall tiles: Iowa Environmental Mesonet. Outlooks: Storm Prediction Center. River gauges and forecasts: National Water Prediction Service. Satellite: NASA GIBS. Basemap: OpenFreeMap / OpenStreetMap. Counties: US Census Bureau.</p>
+      <p class="note">NEXRAD Level II and III and MRMS from the NOAA Open Data Dissemination program (AWS, Unidata). Lightning: NOAA nowCOAST (NLDN/GLD360). Satellite mode: GOES-19 and GOES-18 pictures from NOAA/NESDIS/STAR. Moon pictures: NASA’s Scientific Visualization Studio, from Lunar Reconnaissance Orbiter photos. Hurricanes: National Hurricane Center. Forecasts: National Weather Service. Earthquakes: USGS. Wildfires: NIFC. Aviation: NOAA Aviation Weather Center. Tides: NOAA CO-OPS predictions. Moon: worked out on your device. Wind: NOAA GFS via Watergaw Wind. Routes: OSRM / OpenStreetMap. Flight charts: FAA. Place search: OpenStreetMap (Photon). Warnings: National Weather Service API. Watches, mesoscale discussions, storm attributes, storm reports, the national mosaic and MRMS rainfall tiles: Iowa Environmental Mesonet. Outlooks: Storm Prediction Center. River gauges and forecasts: National Water Prediction Service. Satellite: NASA GIBS. Basemap: OpenFreeMap / OpenStreetMap. Counties: US Census Bureau.</p>
       <h4>Your privacy</h4>
       <p class="note">Watergaw collects nothing about you: no accounts, ads, analytics, cookies or tracking, and no servers of ours. Your location and saved places stay on your device. <a href="privacy.html" target="_blank" rel="noopener">Read the privacy page</a></p>
       <h4>Please note</h4>

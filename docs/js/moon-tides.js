@@ -14,20 +14,13 @@ const QUARTERS = ['New moon', 'First quarter', 'Full moon', 'Last quarter'];
 
 export const phaseName = (p) => (p.quarter === 2 && p.km < SUPERMOON_KM ? 'Full supermoon' : QUARTERS[p.quarter]);
 
-/** The moon as it looks: `angle` 0 new, 90 first quarter, 180 full. South of the equator it's the other way round. */
-export function moonSvg(angle, { size = 72, south = false } = {}) {
-  const a = ((angle % 360) + 360) % 360;
-  const waxing = a <= 180;
-  // The edge of the light is half an ellipse, this wide (negative: past the middle).
-  const w = Math.cos(a * Math.PI / 180) * 46;
-  const lit = `M50,4 A46,46 0 0 ${waxing ? 1 : 0} 50,96 A${Math.abs(w).toFixed(2)},46 0 0 ${(w > 0) === waxing ? 0 : 1} 50,4 Z`;
-  const id = `mn${Math.round(a * 10)}${size}`;
-  return `<svg viewBox="0 0 100 100" width="${size}" height="${size}" class="moon" aria-hidden="true" style="width:${size}px;height:${size}px${south ? ';transform:rotate(180deg)' : ''}">
-    <defs><clipPath id="${id}"><path d="${lit}"/></clipPath></defs>
-    <circle cx="50" cy="50" r="46" class="moon-dark"/>
-    <g clip-path="url(#${id})"><circle cx="50" cy="50" r="46" fill="#f3efe0"/>
-      <g fill="#cfc8b4"><ellipse cx="36" cy="34" rx="13" ry="11"/><ellipse cx="58" cy="30" rx="9" ry="7"/><ellipse cx="66" cy="44" rx="8" ry="9"/><ellipse cx="30" cy="54" rx="9" ry="13"/><ellipse cx="46" cy="66" rx="8" ry="6"/><ellipse cx="74" cy="56" rx="5" ry="6"/></g>
-      <circle cx="52" cy="80" r="3" fill="#fffdf4"/></g></svg>`;
+/**
+ * The moon as it looks: `angle` 0 new, 90 first quarter, 180 full. South of the equator it's the other way round.
+ * The pictures are NASA's, from Lunar Reconnaissance Orbiter photos, one for every 10 degrees (tools/build_moon.py).
+ */
+export function moonImg(angle, { size = 72, south = false } = {}) {
+  const n = Math.round((((angle % 360) + 360) % 360) / 10) % 36;
+  return `<img src="moon/${String(n).padStart(2, '0')}.webp" width="${size}" height="${size}" class="moon" alt="" style="width:${size}px;height:${size}px${south ? ';transform:rotate(180deg)' : ''}">`;
 }
 
 const day = (sec, utc) => new Date(sec * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: utc ? 'UTC' : undefined });
@@ -40,10 +33,10 @@ export function moonHtml(core, spot, utc, now = Date.now() / 1000) {
   const rise = m.events.find((e) => e.rise), set = m.events.find((e) => !e.rise);
   const south = spot.lat < 0;
   const facts = [rise && ['Moonrise', rise.time], set && ['Moonset', set.time]].filter(Boolean).sort((a, b) => a[1] - b[1]);
-  return `<div class="moon-now">${moonSvg(m.angle, { size: 84, south })}
+  return `<div class="moon-now">${moonImg(m.angle, { size: 84, south })}
       <div><b>${m.name}</b><span>${Math.round(m.lit * 100)}% lit${m.up ? ' · up now' : ''}</span>
       ${facts.map(([k, t]) => `<span>${k} ${when(t, now, utc)}</span>`).join('')}</div></div>
-    <div class="moon-next">${m.phases.map((p) => `<div>${moonSvg(p.quarter * 90, { size: 34, south })}<b>${phaseName(p)}</b><span>${day(p.time, utc)}</span></div>`).join('')}</div>`;
+    <div class="moon-next">${m.phases.map((p) => `<div>${moonImg(p.quarter * 90, { size: 34, south })}<b>${phaseName(p)}</b><span>${day(p.time, utc)}</span></div>`).join('')}</div>`;
 }
 
 // ---------------------------------------------------------------- tides
