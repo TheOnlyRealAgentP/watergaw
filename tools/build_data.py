@@ -9,6 +9,7 @@ needs rerunning when a radar is added or county lines change.
 """
 import io
 import json
+import re
 import sys
 import urllib.request
 import zipfile
@@ -54,9 +55,8 @@ def tides():
     out = []
     for s in json.loads(get(url))['stations']:
         name = ' '.join(s['name'].split())
-        # Some names shout; the rest are already written properly.
-        if name.isupper():
-            name = name.title().replace("'S", "'s")
+        # Some names shout, whole or in part ("GALVESTON, Galveston Channel").
+        name = re.sub(r"[A-Z][A-Z'.]{3,}", lambda m: m[0].title().replace("'S", "'s"), name)
         out.append([s['id'], name, s['state'] or '', round(s['lat'], 3), round(s['lng'], 3)])
     out.sort()
     (OUT / 'tides.json').write_text(json.dumps(out, separators=(',', ':'), ensure_ascii=False))

@@ -17,7 +17,7 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.11.0';
+const VERSION = '1.11.1';
 const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
@@ -1309,7 +1309,7 @@ class App {
     const q = $('.tide-q', el), hits = $('.tide-hits', el);
     const draw = () => {
       const words = q.value.toLowerCase().split(/[\s,]+/).filter(Boolean);
-      const found = words.length ? all.filter((s) => words.every((w) => `${s.name} ${s.state}`.toLowerCase().includes(w))).slice(0, 30) : near;
+      const found = words.length ? all.filter((s) => words.every((w) => (w.length > 2 ? s.name.toLowerCase().includes(w) : ` ${`${s.name} ${s.state}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${w}`)))).slice(0, 30) : near;
       hits.innerHTML = found.map((s) => `<button type="button" class="area" data-tide-id="${s.id}">${esc([s.name, s.state].filter(Boolean).join(', '))}</button>`).join('') || '<p class="note">No tide station by that name.</p>';
     };
     q.addEventListener('input', draw);
