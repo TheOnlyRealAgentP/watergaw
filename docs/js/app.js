@@ -18,7 +18,7 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.14.1';
+const VERSION = '1.15.0';
 const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
@@ -27,6 +27,9 @@ const SIMPLE_PRODUCTS = [['REF', 'Right now'], ['PST', 'Rain totals']];
 const STORE_KEY = 'watergaw.v1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+// No "Get the app" inside the desktop app, or on iPhone and iPad, which have no app yet.
+if (window.watergawDesktop || /iPhone|iPad/.test(navigator.userAgent)) $('#btn-app')?.setAttribute('hidden', '');
 
 /** App icons to choose from (Settings): pictures in icons/, and what an installed app is made from. */
 const APP_ICONS = {

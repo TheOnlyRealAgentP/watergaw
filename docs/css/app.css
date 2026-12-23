@@ -377,6 +377,10 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 body.mode-simple .pro-only { display: none !important; }
 body.mode-pro .simple-only { display: none !important; }
 .search-chip { color: var(--muted); }
+.get-app { flex: none; color: var(--text); font-weight: 600; text-decoration: none; white-space: nowrap; }
+@media (max-width: 700px) { .get-app { width: 44px; padding: 0; justify-content: center; } .get-app span { display: none; } }
+/* Pro mode fills the top row on a small phone: the button goes beside Layers. */
+@media (max-width: 480px) { body.mode-pro .get-app { position: fixed; top: calc(var(--top) + 54px); right: calc(var(--side) + 46px); width: 42px; height: 42px; } }
 .search-chip svg { color: var(--text); }
 body.mode-simple .search-chip { flex: 1 1 auto; max-width: 420px; font-size: 15px; white-space: nowrap; overflow: hidden; }
 body.mode-simple .topbar .spacer { display: none; }
