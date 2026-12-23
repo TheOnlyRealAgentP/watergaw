@@ -9,6 +9,7 @@ pub mod geo;
 pub mod grib2;
 pub mod level2;
 pub mod level3;
+pub mod moon;
 pub mod nowcast;
 pub mod sprog;
 

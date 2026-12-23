@@ -54,6 +54,8 @@ export function wrap(w) {
       const a = new Float64Array(mem(), p, 2);
       return [a[1], a[0]];
     },
+    /** The moon at Unix time `now`: { angle, name, lit, up, phases, events } (core/src/moon.rs). */
+    moon: (now, lat, lon, days, phases) => JSON.parse(new TextDecoder().decode(take(w.of_moon(now, lat, lon, days, phases))[0])),
     beamHeight: (slant, elev) => w.of_beam_height(slant, elev),
     /** Decode a Level II volume and keep it inside this module instance. */
     level2Load(bytes) {

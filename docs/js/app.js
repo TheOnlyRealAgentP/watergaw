@@ -9,6 +9,7 @@ import { buildStyle, ANCHOR_RADAR } from './style.js';
 import { Overlays, WARNING_TYPES, MRMS_LAYERS, MRMS_LEGEND, MOSAIC_LEGEND, GAUGE_COLORS, TRACKS, TRACK_WINDOWS, FAA_CHARTS, esc, mesoRank, hasTvs } from './overlays.js';
 import { searchPlaces, summarize, intensityWord, placeNear, metarPrecip } from './places.js';
 import { VolumeLayer } from './volume-layer.js';
+import { moonHtml, tidesHtml, nearestTides, loadTides, tideStations, COAST_KM } from './moon-tides.js';
 import { loadForecast, charts, days, alertChips, summaryLine, emoji, tempOf } from './forecast.js';
 import { WindField, WindAnimation, WIND_STOPS } from './wind.js';
 import { planDrive, routeGeoJSON, describe as describeStop, driveChart, LEVEL_COLOR } from './route.js';
@@ -16,7 +17,7 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
@@ -1236,14 +1237,17 @@ class App {
   async openForecast(place) {
     const p = place || this.focus;
     if (!p) return;
-    const body = this.openSheet(`Forecast · ${p.name}`, '<p class="note">Loading the National Weather Service forecast…</p>', null, 'forecast');
+    const body = this.openSheet(`Forecast · ${p.name}`, '<div class="fc-body"><p class="note">Loading the National Weather Service forecast…</p></div>', null, 'forecast');
+    const main = $('.fc-body', body);
+    // The moon and tides don't wait for the forecast.
+    this.addMoonAndTides(body, p);
     try {
       const f = await loadForecast(p.lat, p.lon);
-      if ($('#sheet').dataset.kind !== 'forecast') return;
+      if (!main.isConnected) return;
       const u = this.state.units;
       const now = f.temp.find((v) => v != null);
       const first = f.periods[0];
-      body.innerHTML = `
+      main.innerHTML = `
         <div class="fc-top"><span class="big">${emoji(first?.shortForecast, first && !first.isDaytime)}</span>
           <div><b>${now != null ? `${Math.round(tempOf(now, u.temp))}°${u.temp}` : ''} · ${esc(first?.shortForecast || '')}</b>
           <div class="note">${esc(first?.detailedForecast || '')}</div></div></div>
@@ -1253,8 +1257,72 @@ class App {
         ${days(f, u)}
         <p class="note">From the National Weather Service${f.office ? ` (${esc(f.office)} office)` : ''}${f.place ? `, for the area near ${esc(f.place)}` : ''}. Shaded bands mark active alerts.</p>`;
     } catch (e) {
-      body.innerHTML = `<p class="note">${esc(e.message)}</p>`;
+      main.innerHTML = `<p class="note">${esc(e.message)}</p>`;
     }
+  }
+
+  /** The end of the forecast: the moon, and the tides at the nearest station. */
+  addMoonAndTides(body, p) {
+    const el = document.createElement('section');
+    el.innerHTML = `<h4>Moon</h4>${moonHtml(this.core, p, this.state.utc)}
+      <h4>Tides</h4><div class="tides"><p class="note">Loading tides…</p></div>`;
+    body.append(el);
+    this.showTides($('.tides', el), p);
+  }
+
+  async showTides(el, p) {
+    const far = (km) => U.fmtU(U.distance(km, this.state.units.distance));
+    const pick = (label) => `<button type="button" class="btn small" data-tide="pick">${ICON.search}<span>${label}</span></button>`;
+    try {
+      const near = await nearestTides(p);
+      const chosen = this.state.tideStation && (await tideStations()).find((s) => s.id === this.state.tideStation);
+      const inland = near[0].km > COAST_KM;
+      const mine = chosen && (p.me || inland);
+      if (inland && !mine) {
+        el.innerHTML = `<p class="note">${esc(p.me ? 'You’re' : 'This spot is')} not near the coast. Pick a beach or harbor to follow its tides.</p>${pick('Pick a beach')}`;
+      } else {
+        let station, list, error;
+        // A few old stations have no predictions: the next nearest one does.
+        for (const s of mine ? [chosen] : near.filter((n) => n.km <= COAST_KM)) {
+          try { list = await loadTides(s.id); station = s; break; } catch (e) { error = e; }
+        }
+        if (!station) throw error;
+        el.innerHTML = `${tidesHtml(station, list, this.state.units, this.state.utc)}
+          <p class="note">${esc([station.name, station.state].filter(Boolean).join(', '))}${station.km != null ? `, ${far(station.km)} away` : ''}. NOAA predictions; wind and storms can raise or lower the water. Not for navigation.</p>
+          <div class="now-btns">${pick('Another beach')}${mine && !inland ? '<button type="button" class="btn small" data-tide="near"><span>Use the nearest</span></button>' : ''}</div>`;
+      }
+      el.onclick = (e) => {
+        const act = e.target.closest('[data-tide]')?.dataset.tide;
+        if (act === 'pick') this.pickTides(el, p);
+        if (act === 'near') { this.state.tideStation = null; this.save(); this.showTides(el, p); }
+      };
+    } catch {
+      el.innerHTML = '<p class="note">Can’t load tides from NOAA right now.</p>';
+    }
+  }
+
+  /** Search the built-in list of tide stations; nothing typed leaves the device. */
+  async pickTides(el, p) {
+    const all = await tideStations();
+    const near = await nearestTides(p, 8);
+    el.innerHTML = `<input type="search" class="tide-q" placeholder="Beach, harbor or state (like TX)" aria-label="Find a beach or harbor" autocomplete="off"><div class="tide-hits"></div>`;
+    const q = $('.tide-q', el), hits = $('.tide-hits', el);
+    const draw = () => {
+      const words = q.value.toLowerCase().split(/[\s,]+/).filter(Boolean);
+      const found = words.length ? all.filter((s) => words.every((w) => `${s.name} ${s.state}`.toLowerCase().includes(w))).slice(0, 30) : near;
+      hits.innerHTML = found.map((s) => `<button type="button" class="area" data-tide-id="${s.id}">${esc([s.name, s.state].filter(Boolean).join(', '))}</button>`).join('') || '<p class="note">No tide station by that name.</p>';
+    };
+    q.addEventListener('input', draw);
+    el.onclick = (e) => {
+      const id = e.target.closest('[data-tide-id]')?.dataset.tideId;
+      if (!id) return;
+      this.state.tideStation = id;
+      this.save();
+      // A beach picked for another town shows right away, for this look only.
+      this.showTides(el, { ...p, me: true });
+    };
+    draw();
+    q.focus();
   }
 
   focusOn(place, { fly = true } = {}) {
@@ -2386,7 +2454,7 @@ class App {
         <li>Smooth or raw gates, range highlighting and GR-compatible color tables</li>
       </ul>
       <h4>Data</h4>
-      <p class="note">NEXRAD Level II and III and MRMS from the NOAA Open Data Dissemination program (AWS, Unidata). Lightning: NOAA nowCOAST (NLDN/GLD360). Hurricanes: National Hurricane Center. Forecasts: National Weather Service. Earthquakes: USGS. Wildfires: NIFC. Aviation: NOAA Aviation Weather Center. Wind: NOAA GFS via Watergaw Wind. Routes: OSRM / OpenStreetMap. Flight charts: FAA. Place search: OpenStreetMap (Photon). Warnings: National Weather Service API. Watches, mesoscale discussions, storm attributes, storm reports, the national mosaic and MRMS rainfall tiles: Iowa Environmental Mesonet. Outlooks: Storm Prediction Center. River gauges and forecasts: National Water Prediction Service. Satellite: NASA GIBS. Basemap: OpenFreeMap / OpenStreetMap. Counties: US Census Bureau.</p>
+      <p class="note">NEXRAD Level II and III and MRMS from the NOAA Open Data Dissemination program (AWS, Unidata). Lightning: NOAA nowCOAST (NLDN/GLD360). Hurricanes: National Hurricane Center. Forecasts: National Weather Service. Earthquakes: USGS. Wildfires: NIFC. Aviation: NOAA Aviation Weather Center. Tides: NOAA CO-OPS predictions. Moon: worked out on your device. Wind: NOAA GFS via Watergaw Wind. Routes: OSRM / OpenStreetMap. Flight charts: FAA. Place search: OpenStreetMap (Photon). Warnings: National Weather Service API. Watches, mesoscale discussions, storm attributes, storm reports, the national mosaic and MRMS rainfall tiles: Iowa Environmental Mesonet. Outlooks: Storm Prediction Center. River gauges and forecasts: National Water Prediction Service. Satellite: NASA GIBS. Basemap: OpenFreeMap / OpenStreetMap. Counties: US Census Bureau.</p>
       <h4>Your privacy</h4>
       <p class="note">Watergaw collects nothing about you: no accounts, ads, analytics, cookies or tracking, and no servers of ours. Your location and saved places stay on your device. <a href="privacy.html" target="_blank" rel="noopener">Read the privacy page</a></p>
       <h4>Please note</h4>

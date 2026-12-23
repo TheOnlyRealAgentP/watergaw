@@ -411,3 +411,17 @@ pub extern "C" fn of_level2_cut(index: u32) -> *mut Blob {
         blob([meta.into_bytes(), c.codes.clone(), f32_bytes(&lut), flags.to_vec()])
     })
 }
+
+/// The moon at Unix time `now` from one place (see [`crate::moon`]). Parts:
+/// JSON with the phase angle, name, lit part, next phases, and rises and sets.
+#[unsafe(no_mangle)]
+pub extern "C" fn of_moon(now: f64, lat: f64, lon: f64, days: f64, phases: u32) -> *mut Blob {
+    let m = crate::moon::moon(now, lat, lon, days.clamp(0.0, 60.0), phases.min(64) as usize);
+    let list: Vec<String> = m.phases.iter().map(|p| format!("{{\"time\":{:.0},\"quarter\":{},\"km\":{:.0}}}", p.time, p.quarter, p.distance_km)).collect();
+    let events: Vec<String> = m.events.iter().map(|e| format!("{{\"time\":{:.0},\"rise\":{}}}", e.time, e.rise)).collect();
+    let j = format!(
+        "{{\"angle\":{:.3},\"name\":\"{}\",\"lit\":{:.4},\"up\":{},\"phases\":[{}],\"events\":[{}]}}",
+        m.angle, crate::moon::name(m.angle), m.lit, m.up, list.join(","), events.join(",")
+    );
+    blob([j.into_bytes(), vec![], vec![], vec![]])
+}

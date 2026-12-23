@@ -2,6 +2,7 @@
 
     python tools/build_data.py sites      # docs/data/sites.json from api.weather.gov
     python tools/build_data.py counties   # docs/data/counties.geojson from Census
+    python tools/build_data.py tides      # docs/data/tides.json from NOAA CO-OPS
 
 Counties need geopandas and shapely. Both outputs are committed, so this only
 needs rerunning when a radar is added or county lines change.
@@ -43,6 +44,25 @@ def sites():
     print(len(out), 'sites')
 
 
+def tides():
+    """Every place NOAA predicts tides for: [id, name, state, lat, lon].
+
+    Shipped with the page so the nearest one is picked on the device and only
+    its ID is ever sent.
+    """
+    url = 'https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations.json?type=tidepredictions'
+    out = []
+    for s in json.loads(get(url))['stations']:
+        name = ' '.join(s['name'].split())
+        # Some names shout; the rest are already written properly.
+        if name.isupper():
+            name = name.title().replace("'S", "'s")
+        out.append([s['id'], name, s['state'] or '', round(s['lat'], 3), round(s['lng'], 3)])
+    out.sort()
+    (OUT / 'tides.json').write_text(json.dumps(out, separators=(',', ':'), ensure_ascii=False))
+    print(len(out), 'tide stations')
+
+
 def counties():
     import geopandas as gpd
     from shapely.geometry import mapping
@@ -66,4 +86,4 @@ def counties():
 
 
 if __name__ == '__main__':
-    {'sites': sites, 'counties': counties}[sys.argv[1]]()
+    {'sites': sites, 'counties': counties, 'tides': tides}[sys.argv[1]]()
