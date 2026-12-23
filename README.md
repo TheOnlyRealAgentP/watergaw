@@ -17,8 +17,8 @@ standard.
 ## Get it
 
 Open the [live site](https://watergawradar.com), or [download the desktop app](https://watergawradar.com/download.html)
-for Windows, Mac or Linux. The desktop app shows this website and adds warning alerts while its window is closed. It is
-free to use but its own code isn't open source; everything in this repository is AGPL.
+for Windows, Mac or Linux. There is also an Android beta on that page. The desktop app shows this website and adds warning alerts while its window is closed. The apps are
+free to use but their own code isn't open source; everything in this repository is AGPL.
 
 ## Features
 

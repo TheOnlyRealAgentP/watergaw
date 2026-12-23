@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Download · Watergaw</title>
-<meta name="description" content="Free weather radar and warning alerts for Windows, Mac and Linux. No ads, no accounts, no tracking.">
+<meta name="description" content="Free weather radar and warning alerts for Windows, Mac, Linux and Android. No ads, no accounts, no tracking.">
 <meta name="theme-color" content="#0b0e13">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -44,6 +44,7 @@
   .os .btn { display: inline-block; margin: 10px 8px 6px 0; padding: 12px 20px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; text-decoration: none; }
   .os .btn.alt { background: transparent; color: var(--accent); border: 1px solid var(--line); }
   .os p { margin: 6px 0; }
+  .tag { font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: var(--line); vertical-align: middle; }
   code { background: var(--line); padding: 2px 6px; border-radius: 6px; font-size: 14px; overflow-wrap: anywhere; }
   .shots { display: grid; gap: 14px; margin: 28px 0; }
   .shots img { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--line); }
@@ -54,8 +55,8 @@
 <main>
   <header><img src="icons/icon-192.png" alt=""><a href="./">Watergaw</a></header>
 
-  <h1>Watergaw for your computer</h1>
-  <p>The radar in its own window, plus warning alerts that keep working when the window is closed. Free, with no ads, no accounts and no tracking.</p>
+  <h1>Get Watergaw</h1>
+  <p>The radar as an app on your computer or Android phone, with warning alerts that keep working when it’s closed. Free, with no ads, no accounts and no tracking.</p>
 
   <div class="get">
     <section class="os" data-os="win"><h2>Windows</h2>
@@ -70,9 +71,14 @@
       <p class="muted">64-bit Intel or AMD computers</p>
       <a class="btn" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Linux.deb">Ubuntu, Mint, Debian (.deb)</a><a class="btn alt" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Linux.rpm">Fedora, openSUSE (.rpm)</a><a class="btn alt" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Linux.AppImage">Anything else (AppImage)</a>
       <p>Open the .deb or .rpm to install it. For the AppImage, open its Properties, allow it to run as a program, then double-click it.</p></section>
+    <section class="os" data-os="android"><h2>Android <span class="tag">Beta</span></h2>
+      <p class="muted">Android phones and tablets. Try it early, before it comes to Google Play.</p>
+      <a class="btn" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/download/android-v1.4.0-beta/Watergaw-Android.apk">Download for Android</a><a class="btn alt" href="https://github.com/TheOnlyRealAgentP/watergaw/issues/new" rel="noopener">Report a problem</a>
+      <p>Open the file on your phone to install. Your phone will ask if your browser may install apps: choose <b>Settings</b>, allow it, then go back. You can turn that off again afterward.</p>
+      <p>Beta means some things may not work right yet. It doesn't update itself, so check here for new versions. When Watergaw comes to Google Play, you'll probably need to uninstall the beta first, which erases your saved places and settings.</p></section>
   </div>
 
-  <p>On a phone or tablet, or don't want to install anything? <a href="./">Open the radar in your browser</a>. It's the same map.</p>
+  <p>On an iPhone or iPad, or don't want to install anything? <a href="./">Open the radar in your browser</a>. It's the same map.</p>
 
   <div class="shots">
     <figure><img src="shots/radar.png" width="1280" height="800" alt="The radar map with warnings and the place search" loading="lazy"><figcaption>Radar and warnings on the map</figcaption></figure>
@@ -81,9 +87,9 @@
 
   <h2>Good to know</h2>
   <ul>
-    <li><b>New versions:</b> when one is ready, Watergaw shows a small message with a link to this page. Install it over the old one; your places stay.</li>
-    <li><b>Check your download:</b> the <a href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest" rel="noopener">release page</a> lists each file's SHA-256 fingerprint in <code>SHA256SUMS.txt</code>.</li>
-    <li><b>Licence:</b> the desktop app is free to use, but it isn't open source. The website it shows is: <a href="https://github.com/TheOnlyRealAgentP/watergaw" rel="noopener">see its code</a>.</li>
+    <li><b>New versions:</b> when one is ready, the computer app shows a small message with a link to this page. Install it over the old one; your places stay.</li>
+    <li><b>Check your download:</b> each <a href="https://github.com/TheOnlyRealAgentP/watergaw/releases" rel="noopener">release page</a> lists each file's SHA-256 fingerprint in <code>SHA256SUMS.txt</code>.</li>
+    <li><b>Licence:</b> the apps are free to use, but they aren't open source. The website is: <a href="https://github.com/TheOnlyRealAgentP/watergaw" rel="noopener">see its code</a>.</li>
     <li><b>Safety:</b> don't rely on any app alone in dangerous weather. Keep a weather radio or your phone's emergency alerts on too.</li>
     <li><b>Privacy:</b> <a href="privacy.html">nothing is collected about you</a>.</li>
   </ul>
@@ -91,9 +97,9 @@
   <p><a href="./">← Back to the radar</a></p>
 </main>
 <script>
-  // Puts this computer's download first. Nothing is sent anywhere.
+  // Puts this device's download first. Nothing is sent anywhere.
   const ua = navigator.userAgent;
-  const os = /Android|iPhone|iPad/.test(ua) ? '' : /Windows/.test(ua) ? 'win' : /Mac/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : '';
+  const os = /iPhone|iPad/.test(ua) ? '' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'win' : /Mac/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : '';
   if (os) document.querySelector(`[data-os="${os}"]`).classList.add('yours');
 </script>
 </body>
