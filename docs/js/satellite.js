@@ -16,11 +16,18 @@ const LON = { GOES19: -75, GOES18: -137 };
 
 export const KINDS = [
   ['GEOCOLOR', 'True color', 'Like the view from space. At night, clouds turn gray and blue over a map of city lights.'],
-  ['02', 'Raw visible', 'One camera channel, exactly as the satellite sees it. Black at night.'],
+  ['02', 'Raw visible', 'One camera channel, exactly as the satellite sees it.'],
+  ['03', 'Near-infrared', 'NIR: light just past red. Plants shine bright in it, water is black, and burn scars and flooded land stand out.'],
+  ['NDVI', 'Plant health', 'NDVI: green where plants are thriving, tan where there’s bare or dry ground. Clouds are gray. Worked out on your device from the red and near-infrared cameras, so it’s a guide, not a measurement.'],
   ['13', 'Infrared', 'Heat, day and night. The brightest colors are the coldest, tallest storm clouds.'],
   ['09', 'Water vapor', 'Moisture high in the sky, which shows how the air is moving.'],
   ['GLM', 'Lightning', 'Flashes seen from space, over the clouds.'],
 ];
+
+/** Kinds that need sunlight. */
+const DAYLIGHT = ['02', '03', 'NDVI'];
+/** Storm close-ups have no lightning picture, and their cameras' pictures can't be paired by time. */
+const NOT_STORMS = ['GLM', 'NDVI'];
 
 let views = null;
 export async function satelliteViews() {
@@ -82,9 +89,66 @@ export function scanTimes(view, sec, n) {
   return Array.from({ length: n }, (_, i) => first - i * step);
 }
 
-const load = (url) => new Promise((ok, no) => {
+/** How high the sun is, in degrees, to about a degree. */
+export function sunHeight(sec, lat, lon) {
+  const rad = Math.PI / 180, d = sec / 86400 - 10957.5;
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const l = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const tilt = 23.44 * rad, dec = Math.asin(Math.sin(tilt) * Math.sin(l));
+  const ra = Math.atan2(Math.cos(tilt) * Math.sin(l), Math.cos(l)) / rad;
+  const hour = (280.46062 + 360.98564737 * d + lon - ra) * rad;
+  return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(hour)) / rad;
+}
+
+/** The scan in the last day with the sun highest over a place: about its last noon. */
+export function lastDaylight(view, sec, [lat, lon]) {
+  const times = scanTimes(view, sec, Math.ceil(1440 / view.every));
+  return times.reduce((a, b) => (sunHeight(b, lat, lon) > sunHeight(a, lat, lon) ? b : a));
+}
+
+// NDVI's colors: from water and bare ground to thick green.
+const GREENS = [[0, 158, 136, 108], [0.12, 205, 182, 132], [0.25, 214, 208, 118], [0.4, 132, 186, 72], [0.55, 52, 142, 46], [0.75, 10, 86, 30]];
+
+/** Colors plant health into `red`, from the red and near-infrared pictures' pixels (RGBA). */
+export function paintNdvi(red, nir) {
+  for (let i = 0; i < red.length; i += 4) {
+    // The outlines NOAA draws are yellow on one picture and white on the other.
+    if (nir[i] - nir[i + 2] > 50 || red[i] - red[i + 2] > 50) { red[i] = red[i + 1] = red[i + 2] = 235; continue; }
+    // The pictures store the square root of the light.
+    const r = (red[i] / 255) ** 2, n = (nir[i] / 255) ** 2, v = (n - r) / (n + r + 1e-6);
+    let c;
+    if (n < 0.03) c = [14, 26, 46];                                   // water or night
+    else if (v < 0.08 && r > 0.14) { const g = 90 + 165 * Math.sqrt(r); c = [g, g, g]; } // cloud or snow
+    else {
+      let k = 1;
+      while (k < GREENS.length - 1 && v > GREENS[k][0]) k++;
+      const a = GREENS[k - 1], b = GREENS[k], t = Math.max(0, Math.min(1, (v - a[0]) / (b[0] - a[0])));
+      c = [1, 2, 3].map((j) => a[j] + (b[j] - a[j]) * t);
+    }
+    [red[i], red[i + 1], red[i + 2]] = c;
+  }
+}
+
+async function ndviPicture(view, sec, scale) {
+  const pics = await Promise.all(['02', '03'].map((k) => load(pictureUrl(view, k, sec, scale), true)));
+  const [red, nir] = pics.map((p) => {
+    const c = document.createElement('canvas');
+    c.width = p.naturalWidth; c.height = p.naturalHeight;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(p, 0, 0);
+    return { c, g, px: g.getImageData(0, 0, c.width, c.height) };
+  });
+  paintNdvi(red.px.data, nir.px.data);
+  red.g.putImageData(red.px, 0, 0);
+  return red.c;
+}
+
+const getPicture = (view, kind, sec, scale = 1) => (kind === 'NDVI' ? ndviPicture(view, sec, scale) : load(pictureUrl(view, kind, sec, scale)));
+
+const load = (url, readable = false) => new Promise((ok, no) => {
   const img = new Image();
   img.decoding = 'async';
+  if (readable) img.crossOrigin = 'anonymous';
   img.onload = () => ok(img);
   img.onerror = () => no(new Error('no picture'));
   img.src = url;
@@ -176,10 +240,13 @@ export class SatelliteMode {
     const storm = this.view.every === 1;
     this.el.querySelectorAll('.sat-kinds button').forEach((b) => {
       b.setAttribute('aria-checked', String(b.dataset.v === this.kind[0]));
-      b.hidden = storm && b.dataset.v === 'GLM';
+      b.hidden = storm && NOT_STORMS.includes(b.dataset.v);
     });
-    if (storm && this.kind[0] === 'GLM') { this.prefs.kind = 'GEOCOLOR'; return this.restart(keepZoom); }
-    this.el.querySelector('.sat-about').textContent = this.kind[2];
+    if (storm && NOT_STORMS.includes(this.kind[0])) { this.prefs.kind = 'GEOCOLOR'; return this.restart(keepZoom); }
+    // These cameras see nothing at night: show the last daylight instead of black.
+    const spot = this.spot(), at = placeInView(this.view, spot) ? [spot.lat, spot.lon] : this.view.mid, now = Date.now() / 1000;
+    this.day = DAYLIGHT.includes(this.kind[0]) && at && sunHeight(now - 600, ...at) < 8 ? lastDaylight(this.view, now, at) : null;
+    this.el.querySelector('.sat-about').textContent = (this.day ? 'It’s dark there now, so this is from the last midday. ' : '') + this.kind[2];
     this.el.classList.add('busy');
     this.msg.textContent = 'Getting the newest picture…';
     const ok = await this.newest(run);
@@ -204,14 +271,15 @@ export class SatelliteMode {
         return true;
       }
       // NOAA posts a scan 5 to 25 minutes after it's made: step back to the newest there is.
-      for (const time of scanTimes(view, Date.now() / 1000 - 180, 12)) {
+      for (const time of scanTimes(view, this.day ?? Date.now() / 1000 - 180, 12)) {
         if (time <= have) return true;
         try {
-          const img = await load(pictureUrl(view, kind, time));
+          const img = await getPicture(view, kind, time);
           if (this.run === run) this.add(time, img);
           return true;
         } catch { if (this.run !== run) return false; }
       }
+      if (kind === 'NDVI' || this.day) return this.frames.length > 0;
       const img = await load(pictureUrl(view, kind));
       if (this.run === run && !this.frames.length) this.add(null, img);
       return true;
@@ -245,7 +313,7 @@ export class SatelliteMode {
       let left = times.length;
       this.msg.textContent = 'Loading the loop…';
       await Promise.all(times.map(async (t) => {
-        try { const img = await load(pictureUrl(view, kind, t)); if (this.run === run) { this.frames.push({ time: t, img }); } } catch { /* NOAA skipped this one */ }
+        try { const img = await getPicture(view, kind, t); if (this.run === run) { this.frames.push({ time: t, img }); } } catch { /* NOAA skipped this one */ }
         left--;
         if (this.run === run) this.msg.textContent = left ? `Loading the loop… ${times.length - left} of ${times.length}` : '';
       }));
@@ -277,8 +345,8 @@ export class SatelliteMode {
     this.at = i;
     const pic = img || (this.sharp?.time === f.time ? this.sharp.img : f.img);
     // The caption strip goes: the time and source are shown below.
-    const h = Math.round(pic.naturalHeight * (1 - this.strip()));
-    if (this.canvas.width !== pic.naturalWidth || this.canvas.height !== h) { this.canvas.width = pic.naturalWidth; this.canvas.height = h; }
+    const pw = pic.naturalWidth || pic.width, h = Math.round((pic.naturalHeight || pic.height) * (1 - this.strip()));
+    if (this.canvas.width !== pw || this.canvas.height !== h) { this.canvas.width = pw; this.canvas.height = h; }
     this.canvas.getContext('2d').drawImage(pic, 0, 0);
     this.range.value = this.frames.length > 1 ? i : 1;
     this.place();
@@ -295,7 +363,7 @@ export class SatelliteMode {
     if (!f.time) { el.textContent = 'Newest picture'; return; }
     const min = Math.max(0, Math.round((Date.now() / 1000 - f.time) / 60));
     const last = this.at === this.frames.length - 1;
-    el.innerHTML = `<b>${U.clock(f.time, this.utc())}</b><span class="${last ? 'newest' : ''}">${last ? 'Newest · ' : ''}${min < 1 ? 'just now' : min < 90 ? `${min} min ago` : `${Math.round(min / 60)} h ago`}</span>`;
+    el.innerHTML = `<b>${U.clock(f.time, this.utc())}</b><span class="${last ? 'newest' : ''}">${last ? (this.day ? 'Midday there · ' : 'Newest · ') : ''}${min < 1 ? 'just now' : min < 90 ? `${min} min ago` : `${Math.round(min / 60)} h ago`}</span>`;
   }
 
   // ---------------------------------------------------------------- moving around
@@ -328,7 +396,7 @@ export class SatelliteMode {
       const run = this.run, kind = this.kind[0];
       const time = f.time;
       try {
-        const img = await load(pictureUrl(this.view, kind, time, 2));
+        const img = await getPicture(this.view, kind, time, this.view.sharp || 2);
         if (this.run !== run) return;
         this.sharp = { time, img };
         if (!this.playing && this.frames[this.at]?.time === time) this.draw(this.at);

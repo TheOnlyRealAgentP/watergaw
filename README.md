@@ -14,6 +14,12 @@ scans, decoded on your device and rendered on the GPU. It doesn't use pre-colore
 image tiles. The features that radar apps usually put behind a subscription come
 standard.
 
+## Get it
+
+Open the [live site](https://watergawradar.com), or [download the desktop app](https://watergawradar.com/download.html)
+for Windows, Mac or Linux. The desktop app shows this website and adds warning alerts while its window is closed. It is
+free to use but its own code isn't open source; everything in this repository is AGPL.
+
 ## Features
 
 Every feature that other radar apps put behind a subscription is free here.
@@ -28,6 +34,10 @@ Every feature that other radar apps put behind a subscription is free here.
   forecast), with the chance of rain or snow at any spot.
 - **3D view:** see the latest full radar scan as a 3D cloud or nested storm shells you can tilt and turn.
 - **Alerts** when a warning covers your location or a saved place, or rain is about to start (while the app is open).
+- **Satellite mode:** NOAA's own GOES-19 and GOES-18 pictures over the whole screen: true color, raw visible, near-infrared (NIR),
+  plant health (NDVI, worked out on your device), infrared, water vapor and lightning, for the region around you, the whole country, everything one satellite sees, or a storm close-up
+  every minute. They're new still pictures every 1 to 10 minutes, not video.
+- **Moon and tides**, with NASA's pictures of the moon.
 - **Forecast & charts** for any place, or any spot you tap: 48-hour temperature, rain and snow, and wind
   charts with alerts shaded in, plus a 7-day outlook (National Weather Service).
 - **All radars or one station:** a seamless, animated national mosaic, or one radar's own full-resolution scans.

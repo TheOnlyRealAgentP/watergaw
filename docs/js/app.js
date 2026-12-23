@@ -18,7 +18,7 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
@@ -2494,6 +2494,7 @@ class App {
       </ul>
       <h4>Data</h4>
       <p class="note">NEXRAD Level II and III and MRMS from the NOAA Open Data Dissemination program (AWS, Unidata). Lightning: NOAA nowCOAST (NLDN/GLD360). Satellite mode: GOES-19 and GOES-18 pictures from NOAA/NESDIS/STAR. Moon pictures: NASA’s Scientific Visualization Studio, from Lunar Reconnaissance Orbiter photos. Hurricanes: National Hurricane Center. Forecasts: National Weather Service. Earthquakes: USGS. Wildfires: NIFC. Aviation: NOAA Aviation Weather Center. Tides: NOAA CO-OPS predictions. Moon: worked out on your device. Wind: NOAA GFS via Watergaw Wind. Routes: OSRM / OpenStreetMap. Flight charts: FAA. Place search: OpenStreetMap (Photon). Warnings: National Weather Service API. Watches, mesoscale discussions, storm attributes, storm reports, the national mosaic and MRMS rainfall tiles: Iowa Environmental Mesonet. Outlooks: Storm Prediction Center. River gauges and forecasts: National Water Prediction Service. Satellite: NASA GIBS. Basemap: OpenFreeMap / OpenStreetMap. Counties: US Census Bureau.</p>
+      ${window.watergawDesktop ? '' : '<h4>On your computer</h4><p class="note">Watergaw also comes as a free app for Windows, Mac and Linux, with warning alerts even when it’s closed. <a href="download.html" target="_blank" rel="noopener">Get the app</a></p>'}
       <h4>Your privacy</h4>
       <p class="note">Watergaw collects nothing about you: no accounts, ads, analytics, cookies or tracking, and no servers of ours. Your location and saved places stay on your device. <a href="privacy.html" target="_blank" rel="noopener">Read the privacy page</a></p>
       <h4>Please note</h4>

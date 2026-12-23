@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Download · Watergaw</title>
+<meta name="description" content="Free weather radar and warning alerts for Windows, Mac and Linux. No ads, no accounts, no tracking.">
+<meta name="theme-color" content="#0b0e13">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/inter/inter.css">
+<style>
+  :root {
+    --bg: #0b0e13; --card: #121821; --line: rgba(255, 255, 255, 0.09);
+    --text: #e9eef5; --muted: #9aa6b6; --accent: #3d8bff; --good: #34c759;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f5f7fa; --card: #ffffff; --line: rgba(0, 0, 0, 0.1); --text: #111823; --muted: #566273; --accent: #1f6fe5; --good: #1e9e47; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 Inter, system-ui, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+  header img { width: 44px; height: 44px; border-radius: 11px; }
+  header a { color: var(--text); text-decoration: none; font-weight: 700; font-size: 20px; }
+  h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 21px; margin: 36px 0 8px; }
+  p, li { color: var(--text); }
+  .muted, small { color: var(--muted); }
+  a { color: var(--accent); }
+  .promise { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin: 24px 0; }
+  .promise ul { margin: 0; padding: 0; list-style: none; }
+  .promise li { padding: 4px 0 4px 30px; position: relative; }
+  .promise li::before { content: "✓"; position: absolute; left: 4px; color: var(--good); font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td:first-child { white-space: nowrap; }
+  .table-wrap { overflow-x: auto; }
+  .get { display: grid; gap: 14px; margin: 28px 0; }
+  .os { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .os.yours { border-color: var(--accent); order: -1; }
+  .os h2 { margin: 0 0 4px; }
+  .os .btn { display: inline-block; margin: 10px 8px 6px 0; padding: 12px 20px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; text-decoration: none; }
+  .os .btn.alt { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  .os p { margin: 6px 0; }
+  code { background: var(--line); padding: 2px 6px; border-radius: 6px; font-size: 14px; overflow-wrap: anywhere; }
+  .shots { display: grid; gap: 14px; margin: 28px 0; }
+  .shots img { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--line); }
+  figure { margin: 0; } figcaption { color: var(--muted); font-size: 15px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="icons/icon-192.png" alt=""><a href="./">Watergaw</a></header>
+
+  <h1>Watergaw for your computer</h1>
+  <p>The radar in its own window, plus warning alerts that keep working when the window is closed. Free, with no ads, no accounts and no tracking.</p>
+
+  <div class="get">
+    <section class="os" data-os="win"><h2>Windows</h2>
+      <p class="muted">Windows 10 or 11</p>
+      <a class="btn" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Windows-Setup.exe">Download for Windows</a>
+      <p>Open the file to install. Windows may say it “protected your PC”, because Watergaw is new and hasn't paid for a certificate. Choose <b>More info</b>, then <b>Run anyway</b>.</p></section>
+    <section class="os" data-os="mac"><h2>Mac</h2>
+      <p class="muted">macOS 11 or newer, Apple silicon or Intel. New, and not yet tried on many Macs: <a href="https://github.com/TheOnlyRealAgentP/watergaw/issues" rel="noopener">tell us</a> if something looks wrong.</p>
+      <a class="btn" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Mac.dmg">Download for Mac</a>
+      <p>Open the file and drag Watergaw into Applications. The first time you open it, your Mac may say it can't check the app. Go to <b>System Settings → Privacy &amp; Security</b>, scroll down and choose <b>Open Anyway</b>.</p></section>
+    <section class="os" data-os="linux"><h2>Linux</h2>
+      <p class="muted">64-bit Intel or AMD computers</p>
+      <a class="btn" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Linux.deb">Ubuntu, Mint, Debian (.deb)</a><a class="btn alt" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Linux.rpm">Fedora, openSUSE (.rpm)</a><a class="btn alt" href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest/download/Watergaw-Linux.AppImage">Anything else (AppImage)</a>
+      <p>Open the .deb or .rpm to install it. For the AppImage, open its Properties, allow it to run as a program, then double-click it.</p></section>
+  </div>
+
+  <p>On a phone or tablet, or don't want to install anything? <a href="./">Open the radar in your browser</a>. It's the same map.</p>
+
+  <div class="shots">
+    <figure><img src="shots/radar.png" width="1280" height="800" alt="The radar map with warnings and the place search" loading="lazy"><figcaption>Radar and warnings on the map</figcaption></figure>
+    <figure><img src="shots/satellite.png" width="1280" height="800" alt="A satellite picture of the United States at night" loading="lazy"><figcaption>Satellite pictures, straight from NOAA</figcaption></figure>
+  </div>
+
+  <h2>Good to know</h2>
+  <ul>
+    <li><b>New versions:</b> when one is ready, Watergaw shows a small message with a link to this page. Install it over the old one; your places stay.</li>
+    <li><b>Check your download:</b> the <a href="https://github.com/TheOnlyRealAgentP/watergaw/releases/latest" rel="noopener">release page</a> lists each file's SHA-256 fingerprint in <code>SHA256SUMS.txt</code>.</li>
+    <li><b>Licence:</b> the desktop app is free to use, but it isn't open source. The website it shows is: <a href="https://github.com/TheOnlyRealAgentP/watergaw" rel="noopener">see its code</a>.</li>
+    <li><b>Safety:</b> don't rely on any app alone in dangerous weather. Keep a weather radio or your phone's emergency alerts on too.</li>
+    <li><b>Privacy:</b> <a href="privacy.html">nothing is collected about you</a>.</li>
+  </ul>
+
+  <p><a href="./">← Back to the radar</a></p>
+</main>
+<script>
+  // Puts this computer's download first. Nothing is sent anywhere.
+  const ua = navigator.userAgent;
+  const os = /Android|iPhone|iPad/.test(ua) ? '' : /Windows/.test(ua) ? 'win' : /Mac/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : '';
+  if (os) document.querySelector(`[data-os="${os}"]`).classList.add('yours');
+</script>
+</body>
+</html>
