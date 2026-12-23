@@ -17,7 +17,7 @@ import { sampleNear } from './places.js';
 import * as U from './units.js';
 import { rings, pointInGeom } from './geo.js';
 
-const VERSION = '1.11.1';
+const VERSION = '1.12.0';
 const FORECAST_LEADS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map((m) => m * 60);
 // Level II moment behind each product that has one.
 const L2_MOMENT = { REF: 'REF', VEL: 'VEL', SRV: 'VEL', ZDR: 'ZDR', CC: 'RHO' };
@@ -27,6 +27,12 @@ const STORE_KEY = 'watergaw.v1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
+/** App icons to choose from (Settings): pictures in icons/, and what an installed app is made from. */
+const APP_ICONS = {
+  classic: { label: 'Classic', file: 'icon', manifest: 'manifest.webmanifest' },
+  christmas2026: { label: 'Christmas 2026', file: 'christmas', manifest: 'manifest-christmas.webmanifest' },
+};
+
 const DEFAULTS = {
   site: null,
   source: 'station',
@@ -34,6 +40,7 @@ const DEFAULTS = {
   forecast: true,
   notify: false,
   largeText: false,
+  icon: 'classic',
   // The "now" card: null picks for you (small on short screens unless there's
   // a warning or heavy rain), 'big' or 'small' once you've chosen.
   cardSize: null,
@@ -104,6 +111,7 @@ class App {
     if (!this.site && this.state.source !== 'all') { this.state.source = 'all'; this.autoAll = true; }
     this.applyMode();
     this.applyTextSize();
+    this.applyIcon();
     this.buildChrome();
     this.buildPanels();
     this.overlays.start();
@@ -1667,7 +1675,7 @@ class App {
     for (const [k, t] of seen) if (t < cutoff) seen.delete(k);
     try { localStorage.setItem('watergaw.notified', JSON.stringify([...seen])); } catch { /* ignore */ }
     this.toast(`${title}: ${body}`);
-    const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: key };
+    const opts = { body, icon: `icons/${this.icon.file}-192.png`, badge: 'icons/icon-192.png', tag: key };
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
       if (reg) await reg.showNotification(title, opts);
@@ -2332,6 +2340,7 @@ class App {
         <small class="note">Replay any storm since February 2022 at this radar.</small></div>`}
       <h4>Display</h4>
       <div class="field"><span>Radar see-through</span><input type="range" id="set-opacity" min="0.3" max="1" step="0.05" value="${s.opacity}" aria-label="Radar opacity"></div>
+      <div class="field"><span>App icon</span><div class="icon-picks" id="set-icon" role="radiogroup" aria-label="App icon">${Object.entries(APP_ICONS).map(([k, i]) => `<button type="button" role="radio" aria-checked="${APP_ICONS[s.icon] === i}" data-v="${k}"><img src="icons/${i.file}.svg" alt="" width="56" height="56">${i.label}</button>`).join('')}</div></div>
       ${pro ? `<label class="switch"><input type="checkbox" id="set-smooth" ${s.smooth ? 'checked' : ''}><span class="sw"></span><span class="lbl">Smooth radar<small>Interpolates between gates. Off shows every raw gate (key: S).</small></span></label>
       <label class="switch"><input type="checkbox" id="set-utc" ${s.utc ? 'checked' : ''}><span class="sw"></span><span class="lbl">Show times in UTC</span></label>` : ''}
       <h4>Loop</h4>
@@ -2357,6 +2366,7 @@ class App {
     $('#set-opacity', body).addEventListener('input', (e) => { s.opacity = +e.target.value; this.save(); this.panels.forEach((p) => this.applyLayerOptions(p)); });
     $('#set-utc', body)?.addEventListener('change', (e) => { s.utc = e.target.checked; this.save(); this.updatePanelTags(); this.renderTimeLabel(); });
     segBind($('#set-frames', body), (v) => { s.frames = +v; this.save(); for (const x of this.series.values()) x.keys = []; this.loadAll(true); });
+    segBind($('#set-icon', body), (v) => { s.icon = v; this.save(); this.applyIcon(); });
     segBind($('#set-speed', body), (v) => { s.speed = +v; this.save(); });
     $$('[data-unit]', body).forEach((el) => segBind(el, (v) => {
       s.units[el.dataset.unit] = v;
@@ -2379,6 +2389,18 @@ class App {
       } catch (err) { this.toast(`That color table didn’t load: ${err.message}`); }
     }));
     $$('[data-reset]', body).forEach((b) => b.addEventListener('click', () => { delete s.palettes[b.dataset.reset]; this.save(); this.applyPanelProducts(); this.openSettings(); }));
+  }
+
+  get icon() { return APP_ICONS[this.state.icon] || APP_ICONS.classic; }
+
+  /** The tab's icon, and the one used when Watergaw is installed. */
+  applyIcon() {
+    const { file, manifest } = this.icon;
+    $('link[rel="icon"]').href = `icons/${file}.svg`;
+    $('link[rel="apple-touch-icon"]').href = `icons/${file}-192.png`;
+    if ($('link[rel="manifest"]').getAttribute('href') !== manifest) $('link[rel="manifest"]').href = manifest;
+    const logo = $('.welcome-logo');
+    if (logo) logo.src = `icons/${file}.svg`;
   }
 
   palBar(name) {
@@ -2470,7 +2492,7 @@ class App {
     const el = document.createElement('div');
     el.id = 'welcome';
     el.className = 'welcome';
-    el.innerHTML = `<img class="welcome-logo" src="icons/icon.svg" alt="" width="84" height="84"><h2>Watergaw</h2><p>Pro-grade radar, free for everyone.</p>
+    el.innerHTML = `<img class="welcome-logo" src="icons/${this.icon.file}.svg" alt="" width="84" height="84"><h2>Watergaw</h2><p>Pro-grade radar, free for everyone.</p>
       <div class="welcome-actions"><button class="btn primary" data-act="locate">${ICON.locate}<span>Use my location</span></button>
       <button class="btn" data-act="search">${ICON.search}<span>Search a place</span></button></div>
       <p class="note"><button type="button" class="linkish" data-act="help">New here? See how it works</button>${this.simple ? ' · Weather pro? <button type="button" class="linkish" id="welcome-pro">Use Pro mode</button>' : ''}</p>

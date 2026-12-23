@@ -100,6 +100,11 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .seg { display: inline-flex; background: var(--line); border-radius: 10px; padding: 3px; gap: 2px; flex-wrap: wrap; }
 .seg button { border: 0; background: transparent; padding: 6px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); min-height: 32px; }
 .seg button[aria-checked="true"] { background: var(--accent); color: #fff; }
+.icon-picks { display: flex; gap: 10px; flex-wrap: wrap; }
+.icon-picks button { display: grid; justify-items: center; gap: 6px; min-width: 104px; padding: 10px; border: 2px solid var(--line); border-radius: 14px; background: transparent; color: var(--text); font-size: 12.5px; font-weight: 600; }
+.icon-picks button[aria-checked="true"] { border-color: var(--accent); }
+.icon-picks button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon-picks img { border-radius: 12px; }
 .seg.wide { display: flex; }
 .seg.wide button { flex: 1; }
 
