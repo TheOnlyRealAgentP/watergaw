@@ -145,20 +145,126 @@ fn sky(t: f64) -> Sky {
     }
 }
 
-/// How far the moon's top edge is above the horizon, degrees.
-fn height(t: f64, lat: f64, lon: f64) -> f64 {
-    let s = sky(t);
+/// The middle of the moon from a spot on the ground: degrees above the horizon
+/// (without the air's bending) and clockwise from north.
+fn place(s: &Sky, t: f64, lat: f64, lon: f64) -> (f64, f64) {
     let (l, b, e) = (s.lon.to_radians(), s.lat.to_radians(), s.tilt.to_radians());
     let ra = (l.sin() * e.cos() - b.tan() * e.sin()).atan2(l.cos());
     let dec = (b.sin() * e.cos() + b.cos() * e.sin() * l.sin()).asin();
     let days = t / 86400.0 + 2440587.5 - 2451545.0;
     let hour = (280.46061837 + 360.98564736629 * days + lon).rem_euclid(360.0).to_radians() - ra;
     let p = lat.to_radians();
-    let alt = (p.sin() * dec.sin() + p.cos() * dec.cos() * hour.cos()).asin().to_degrees();
+    let alt = (p.sin() * dec.sin() + p.cos() * dec.cos() * hour.cos()).asin();
+    let az = (-hour.sin()).atan2(dec.tan() * p.cos() - p.sin() * hour.cos());
+    (alt.to_degrees(), az.to_degrees().rem_euclid(360.0))
+}
+
+/// How far the moon's top edge is above the horizon, degrees.
+fn height(t: f64, lat: f64, lon: f64) -> f64 {
+    let s = sky(t);
     // The moon is close enough that it looks lower from the ground than from
     // the Earth's middle; the air bends its light up by about 34'.
     let parallax = (6378.14 / s.distance_km).asin().to_degrees();
-    alt - (0.7275 * parallax - 0.5667)
+    place(&s, t, lat, lon).0 - (0.7275 * parallax - 0.5667)
+}
+
+/// The moon passing through the Earth's shadow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Eclipse {
+    /// The middle of it, to within a few minutes.
+    pub time: f64,
+    /// Fully in the dark shadow (a red moon), or else only partly.
+    pub total: bool,
+    /// Whether the moon is up then at the spot.
+    pub visible: bool,
+}
+
+/// More about the moon at one time and place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Details {
+    pub distance_km: f64,
+    /// Degrees above the horizon (negative: below) and clockwise from north.
+    pub altitude: f64,
+    pub azimuth: f64,
+    /// When it next stands highest, and how high in degrees.
+    pub highest: (f64, f64),
+    /// When it is next closest and farthest, and how far in km.
+    pub closest: (f64, f64),
+    pub farthest: (f64, f64),
+    /// The next partial and total lunar eclipses, soonest first.
+    pub eclipses: Vec<Eclipse>,
+}
+
+/// The top of `f` between `a` and `b`, where it rises and then falls.
+fn top(f: impl Fn(f64) -> f64, mut a: f64, mut b: f64) -> f64 {
+    while b - a > 30.0 {
+        let third = (b - a) / 3.0;
+        if f(a + third) < f(b - third) { a += third } else { b -= third }
+    }
+    (a + b) / 2.0
+}
+
+/// The first time after `now` that `f` peaks, looking every `step` seconds.
+fn next_top(f: impl Fn(f64) -> f64 + Copy, now: f64, step: f64) -> f64 {
+    let mut t = now;
+    loop {
+        let (a, b, c) = (f(t), f(t + step), f(t + 2.0 * step));
+        if b >= a && b > c {
+            let at = top(f, t, t + 2.0 * step);
+            if at >= now { return at }
+        }
+        t += step;
+    }
+}
+
+pub fn details(now: f64, lat: f64, lon: f64, eclipses: usize) -> Details {
+    let s = sky(now);
+    let from_ground = |t: f64| {
+        let s = sky(t);
+        let (alt, az) = place(&s, t, lat, lon);
+        // Seen from the ground, not the Earth's middle.
+        (alt - (6378.14 / s.distance_km * alt.to_radians().cos()).asin().to_degrees(), az)
+    };
+    let (altitude, azimuth) = from_ground(now);
+    let up = next_top(|t| from_ground(t).0, now, 1800.0);
+    let far = |t: f64| sky(t).distance_km;
+    let near_at = next_top(|t| -far(t), now, 43200.0);
+    let far_at = next_top(far, now, 43200.0);
+
+    let mut list = vec![];
+    // Starting a day back, so one going on right now counts.
+    let mut t = now - 86400.0;
+    // At most a few years without one.
+    for _ in 0..100 {
+        if list.len() >= eclipses {
+            break;
+        }
+        let ahead = (180.0 - sky(t).angle).rem_euclid(360.0);
+        t += ahead / 12.19 * 86400.0;
+        for _ in 0..8 {
+            t -= (sky(t).angle - 180.0) / 12.19 * 86400.0;
+        }
+        let full = sky(t);
+        // Sizes as seen from here, degrees (Meeus, chapter 54). The shadow
+        // is 2% wider than the solid Earth's, because of the air.
+        let parallax = (6378.14 / full.distance_km).asin().to_degrees();
+        let moon = (1737.4 / full.distance_km).asin().to_degrees();
+        let shadow = 1.02 * (0.99834 * parallax + 0.00244 - 0.2666);
+        // The closest it comes to the shadow's middle, on its tilted path.
+        let miss = full.lat.abs() * 5.6_f64.to_radians().cos();
+        let depth = (shadow + moon - miss) / (2.0 * moon);
+        if depth > 0.0 && t > now - 7200.0 {
+            list.push(Eclipse { time: t, total: depth >= 1.0, visible: height(t, lat, lon) > 0.0 });
+        }
+        t += 86400.0;
+    }
+    Details {
+        distance_km: s.distance_km, altitude, azimuth,
+        highest: (up, from_ground(up).0),
+        closest: (near_at, far(near_at)),
+        farthest: (far_at, far(far_at)),
+        eclipses: list,
+    }
 }
 
 /// When `f` crosses zero between `a` and `b`, to about a second.
@@ -275,6 +381,44 @@ mod tests {
         }
         eprintln!("rise and set: off by at most {worst:.1} min");
         assert!(worst < 3.0, "{worst} min");
+    }
+
+    // NASA's five millennium catalog (eclipse.gsfc.nasa.gov).
+    #[test]
+    fn lunar_eclipses_match_nasa() {
+        let want = [
+            (utc(2024, 9, 18, 2, 44), false), (utc(2025, 3, 14, 6, 59), true), (utc(2025, 9, 7, 18, 12), true),
+            (utc(2026, 3, 3, 11, 34), true), (utc(2026, 8, 28, 4, 13), false), (utc(2028, 1, 12, 4, 13), false),
+            (utc(2028, 7, 6, 18, 20), false), (utc(2028, 12, 31, 16, 52), true), (utc(2029, 6, 26, 3, 22), true), (utc(2029, 12, 20, 22, 42), true),
+        ];
+        let got = details(utc(2024, 4, 1, 0, 0), 29.76, -95.37, want.len()).eclipses;
+        for (g, (t, total)) in got.iter().zip(want) {
+            assert!((g.time - t).abs() < 15.0 * 60.0, "{} min off", (g.time - t) / 60.0);
+            assert_eq!(g.total, total);
+        }
+        // March 14, 2025 was seen all over the Americas; September 7 was not.
+        assert!(got[1].visible && !got[2].visible);
+    }
+
+    #[test]
+    fn where_it_is_and_how_far() {
+        // Closest and farthest for early 2025, from published tables.
+        let d = details(utc(2025, 1, 1, 0, 0), 29.76, -95.37, 0);
+        assert!((d.closest.0 - utc(2025, 1, 7, 23, 37)).abs() < 3.0 * 3600.0, "{}", (d.closest.0 - utc(2025, 1, 7, 23, 37)) / 3600.0);
+        assert!((d.closest.1 - 370_171.0).abs() < 200.0, "{}", d.closest.1);
+        assert!((d.farthest.0 - utc(2025, 1, 21, 4, 55)).abs() < 3.0 * 3600.0);
+        assert!((d.farthest.1 - 404_298.0).abs() < 200.0, "{}", d.farthest.1);
+        // Rising in the east, setting in the west, highest in the south between them.
+        let m = moon(utc(2026, 12, 22, 14, 0), 29.76, -95.37, 1.2, 0);
+        let (rise, set) = (m.events[0], m.events[1]);
+        assert!(rise.rise && !set.rise);
+        let at = |t: f64| details(t, 29.76, -95.37, 0);
+        assert!((45.0..135.0).contains(&at(rise.time).azimuth));
+        assert!((225.0..315.0).contains(&at(set.time).azimuth));
+        let high = at(rise.time).highest;
+        assert!(high.0 > rise.time && high.0 < set.time && high.1 > 60.0);
+        // On the horizon, give or take the air's bending.
+        assert!(at(rise.time).altitude.abs() < 1.2);
     }
 
     #[test]
