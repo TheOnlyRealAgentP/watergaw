@@ -11,6 +11,7 @@ pub mod level2;
 pub mod level3;
 pub mod moon;
 pub mod nowcast;
+pub mod speed;
 pub mod sprog;
 
 #[derive(Debug, Clone, PartialEq)]

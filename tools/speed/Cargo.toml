@@ -1,0 +1,15 @@
+[package]
+name = "watergaw-speed"
+version = "0.1.0"
+edition = "2024"
+description = "Makes the speed limit files in docs/speed from an OpenStreetMap extract"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+osmpbf = "0.3.8"
+rayon = "1"
+watergaw-core = { path = "../../core" }
+
+[profile.release]
+debug = 1

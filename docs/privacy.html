@@ -60,7 +60,7 @@
 
   <h2>Alerts, widgets and the status-bar temperature in the app</h2>
   <p>If you turn on warning or rain alerts or the temperature in the status bar, or add a Watergaw widget to your home screen, the app checks about every 15 minutes in the background. It uses where you last opened the app and your saved places, all stored on your phone. It never reads your location in the background. Each check downloads the national list of serious warnings and the newest files from the nearest radar, then works out everything else on your phone. For the temperature in the status bar and the weather widgets, it also asks the National Weather Service for the forecast for that place, <b>rounded to about 1 km</b> (see <a href="#forecasts">Forecasts</a>). The tides widget asks NOAA for the tides at one station (see <a href="#tides">Moon and tides</a>). Notifications, including the temperature, are shown by your phone itself: there's no push service and no device ID.</p>
-  <p>With Android Auto, the app uses your location only while Watergaw is on your car's screen, to show the weather where you are and follow your drive. It is handled the same way as on the phone. The app checks your road against the radar and warnings on your phone. If you tap Directions for a place, that place is handed to the maps app on your phone, which has its own privacy policy.</p>
+  <p>With Android Auto, the app uses your location only while Watergaw is on your car's screen, to show the weather where you are and follow your drive. It is handled the same way as on the phone. The app checks your road against the radar and warnings on your phone. For the speed limit sign on the Drive view, it downloads one small file at a time from this website, each for an area about 15 miles across and the same for everyone, and finds your road in it on your phone. If you tap Directions for a place, that place is handed to the maps app on your phone, which has its own privacy policy.</p>
   <p>The Wear OS watch app uses the watch's location only while it's open. Its tile and watch face update about every 30 minutes for the last place you opened it, with the same public downloads as the phone app. Nothing is sent to us or shared between your watch and your phone, apart from Android showing your phone's notifications on your watch.</p>
   <p>The Mac, Windows and Linux app checks the same national list of warnings about once a minute while it's running, and compares it with your places on your computer.</p>
   <p>Searching for towns and ZIP codes in the app works without the internet: the place list is built in, so what you type never leaves your phone.</p>
@@ -76,6 +76,7 @@
     <tr><th>What</th><th>From</th></tr>
     <tr><td>Radar</td><td>NOAA NEXRAD Level II and III, hosted on Amazon Web Services. The zoomed-out national view comes from the Iowa Environmental Mesonet.</td></tr>
     <tr><td>Map</td><td>OpenFreeMap (OpenStreetMap data)</td></tr>
+    <tr><td>Speed limits (in the car)</td><td>This website, made from OpenStreetMap data</td></tr>
     <tr><td>Warnings</td><td>National Weather Service (the whole national list, never asked for your spot)</td></tr>
     <tr><td>Tides</td><td>NOAA Tides and Currents (CO-OPS)</td></tr>
     <tr><td>Watches and storm tracks</td><td>Iowa Environmental Mesonet</td></tr>
@@ -102,7 +103,7 @@
   <p>Place names you see when you tap the map ("12 mi NW of Waco") are worked out on your device from the map that's already loaded, so tapping sends nothing.</p>
 
   <h2>Hosting</h2>
-  <p>The website is hosted on GitHub Pages. GitHub may keep visitors' IP addresses in its server logs for security; see <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub's privacy statement</a>. The Android beta and the computer apps are downloaded from GitHub. Apps from an app store are covered by that store's own privacy policy.</p>
+  <p>The website is hosted on GitHub Pages. GitHub may keep visitors' IP addresses in its server logs for security (the same goes for the app's speed limit files, which are here too); see <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub's privacy statement</a>. The Android beta and the computer apps are downloaded from GitHub. Apps from an app store are covered by that store's own privacy policy.</p>
 
   <p><b>The desktop app</b> reads one small file from this website once a day, to say when a new version is ready. It is the same file for everyone, and nothing about you or your computer is added to the request. The installers are downloaded from GitHub.</p>
 

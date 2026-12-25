@@ -135,6 +135,20 @@ Needs Rust with the `wasm32-unknown-unknown` target
 adding test files, run `python tools/l3_reference.py core/tests/data/*.l3` (needs MetPy).
 `python tools/build_data.py sites|counties` rebuilds the radar list and county lines.
 
+### Speed limits
+
+`docs/speed/v1/<row>/<col>.bin` holds the posted speed limits of the United States, one small file per
+quarter degree. To refresh them, download `us-latest.osm.pbf` (12 GB) from
+[Geofabrik](https://download.geofabrik.de/north-america/us.html) and run:
+
+```sh
+cd tools/speed
+cargo run --release -- ~/us-latest.osm.pbf ../../docs/speed/v1
+```
+
+It takes a few minutes and about 12 GB of memory. The format, and how a car is matched to its road, are in
+`core/src/speed.rs`. Only limits that are on the map are used; none are guessed.
+
 ## Android
 
 The app is a standard installable PWA, so the quickest path to the Play Store is a
@@ -179,7 +193,8 @@ Weather Center. Wind: NOAA GFS through [Watergaw Wind](https://github.com/TheOnl
 our own open-source engine (vendored in `docs/vendor/`; refresh with `tools/sync_wind.sh`). Driving
 routes: OSRM (OpenStreetMap). Flight charts: FAA Aeronautical Information Services.
 Satellite: NASA GIBS (GOES ABI band 13). Basemap: OpenFreeMap / OpenStreetMap
-contributors. Counties: US Census Bureau.
+contributors. Speed limits (`docs/speed/`, for the car view of the Android app): OpenStreetMap contributors, under the
+[ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Counties: US Census Bureau.
 
 > Watergaw is an independent project, not affiliated with NOAA or the National Weather
 > Service. Data can be delayed or missing. Don't rely on it alone for life-safety
